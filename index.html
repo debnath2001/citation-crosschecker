@@ -1,0 +1,2595 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="author" content="Debnath Sarkar" />
+  <meta name="description" content="A manuscript citation cross-checker with reference matching and Crossref and OpenAlex authenticity verification." />
+  <meta name="theme-color" content="#132f47" />
+  <title>Citation &amp; Reference Cross-Checker + Authenticity Verifier</title>
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: { indigo: { 50: "#f0f5fa", 100: "#dceaf7", 200: "#bfd5ed", 300: "#9bbce0", 400: "#729cc9", 500: "#487daf", 600: "#315e89", 700: "#254b70", 800: "#1b3856", 900: "#152c43" } },
+        },
+      },
+    };
+  </script>
+  <style>
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+    }
+
+    /* Smooth pulse animation when jumping to a linked citation or reference */
+    @keyframes linkPulse {
+      0% {
+        box-shadow: 0 0 0 0 rgba(79, 70, 229, 0.55);
+        transform: scale(1);
+      }
+      50% {
+        box-shadow: 0 0 0 8px rgba(79, 70, 229, 0);
+        transform: scale(1.012);
+      }
+      100% {
+        box-shadow: 0 0 0 0 rgba(79, 70, 229, 0);
+        transform: scale(1);
+      }
+    }
+
+    .pulse-highlight {
+      animation: linkPulse 0.85s ease-out 2;
+      outline: 2px solid #4f46e5 !important;
+      outline-offset: 2px;
+    }
+
+    /* Citation inline badge styling */
+    .cite-chip {
+      display: inline;
+      padding: 1px 5px;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: filter 0.15s ease, box-shadow 0.15s ease;
+      font-weight: 500;
+      box-decoration-break: clone;
+      -webkit-box-decoration-break: clone;
+    }
+    .cite-chip:hover {
+      filter: brightness(0.94);
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.14);
+    }
+    .cite-missing {
+      background-color: #fef2f2;
+      color: #b91c1c;
+      border-bottom: 2px dashed #ef4444;
+    }
+    .cite-fuzzy {
+      background-color: #fffbeb;
+      color: #b45309;
+      border: 1px solid #f59e0b;
+    }
+    .cite-active-ring {
+      box-shadow: 0 0 0 2.5px #4f46e5 !important;
+      position: relative;
+      z-index: 2;
+    }
+
+    /* Floating tooltip */
+    #floatingTooltip {
+      position: fixed;
+      z-index: 9999;
+      pointer-events: none;
+      max-width: 380px;
+      opacity: 0;
+      transform: translateY(4px);
+      transition: opacity 0.15s ease, transform 0.15s ease;
+    }
+    #floatingTooltip.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Custom subtle scrollbars for split panes */
+    .pane-scroll::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .pane-scroll::-webkit-scrollbar-track {
+      background: #f1f5f9;
+      border-radius: 8px;
+    }
+    .pane-scroll::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 8px;
+    }
+    .pane-scroll::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+
+    /* visual system: editorial research workspace */
+    :root {
+      --ink: #172d40;
+      --muted: #627383;
+      --line: #d9e2e7;
+      --page: #eef3f3;
+      --paper: #fff;
+      --primary: #254d73;
+      --primary-hover: #193c5e;
+      --verify: #176c5d;
+      --verify-hover: #10594b;
+      --serif: 'Source Serif 4', Georgia, serif;
+      --shadow: 0 18px 44px rgba(26, 43, 54, .065), 0 2px 7px rgba(26, 43, 54, .045);
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-padding-top: 128px; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      padding-bottom: 45px;
+      background: linear-gradient(180deg, #f5f8f7 0, #edf3f2 450px, #eef2f3 100%);
+      color: var(--ink);
+      font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+      font-size: 14px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .hidden { display: none !important; }
+    button, textarea, input, select { font: inherit; }
+    button:not(:disabled) { cursor: pointer; }
+    button:disabled { cursor: not-allowed; opacity: .52; }
+    button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible {
+      outline: 3px solid #76a7c8;
+      outline-offset: 3px;
+    }
+    .app-header {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: rgba(255,255,255,.98) !important;
+      border: 0 !important;
+      border-bottom: 1px solid var(--line) !important;
+      box-shadow: 0 3px 18px rgba(25, 41, 52, .04);
+      backdrop-filter: blur(16px);
+    }
+    .nav-shell {
+      width: min(100%, 1450px);
+      margin: 0 auto;
+      padding: 15px 32px;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 15px 22px;
+    }
+    .brand-lockup { display: flex; align-items: center; gap: 12px; }
+    .brand-mark {
+      background: #17394b !important;
+      color: #e2fff3 !important;
+      height: 46px !important;
+      width: 46px !important;
+      border-radius: 13px !important;
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,.10), 0 5px 12px rgba(23,57,75,.15);
+      display: flex; align-items: center; justify-content: center; flex: 0 0 auto;
+    }
+    .brand-mark svg { width: 25px !important; height: 25px !important; stroke-width: 1.7; }
+    .brand-title { color: var(--ink) !important; font-size: 15px !important; letter-spacing: -.025em; font-weight: 750; line-height: 1.23; margin: 0; }
+    .brand-subtitle { margin: 3px 0 0; color: var(--muted) !important; font-size: 11.5px !important; font-weight: 500; letter-spacing: .015em; }
+    .nav-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+    .nav-actions button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 37px;
+      padding: 8px 12px;
+      border: 1px solid #d4dfe4;
+      border-radius: 9px;
+      font-size: 11.5px;
+      font-weight: 650;
+      line-height: 1.15;
+      white-space: nowrap;
+      box-shadow: none;
+      transition: background .17s, border-color .17s, box-shadow .17s, transform .17s;
+    }
+    .nav-actions button svg { height: 15px; width: 15px; flex: 0 0 auto; }
+    #headerLoadSampleBtn, #toggleApiSettingsBtn { color: #405464; background: #fff; }
+    #headerLoadSampleBtn:hover, #toggleApiSettingsBtn:hover { background: #f4f7f7; border-color: #a9bbc2; }
+    #headerAnalyzeBtn { color: white; background: var(--primary); border-color: var(--primary); }
+    #headerAnalyzeBtn:hover { background: var(--primary-hover); }
+    #headerVerifyBtn { color: #fff; background: var(--verify); border-color: var(--verify); }
+    #headerVerifyBtn:hover:not(:disabled) { background: var(--verify-hover); }
+    #toggleInputBtn { color: #264d71; background: #eaf2f7; border-color: #c6dbe8; }
+    #apiSettingsPanel { background: #f7faf9; border-color: var(--line); }
+    #apiSettingsPanel input, #apiSettingsPanel select { min-height: 40px; border-radius: 9px; }
+    #verifyProgressBar { background: #e9f6f1; }
+    .workspace-shell {
+      position: relative;
+      width: 100%;
+      max-width: 1450px;
+      flex: 1 0 auto;
+      margin: 0 auto;
+      padding: 28px 32px 34px;
+    }
+    #inputSection {
+      overflow: hidden;
+      border: 1px solid #d6e0e3;
+      border-radius: 20px;
+      background: var(--paper);
+      box-shadow: var(--shadow);
+    }
+    .input-hero {
+      position: relative;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 24px;
+      padding: 31px 34px 31px 36px;
+      background: linear-gradient(112deg, #142f43 0%, #213f53 57%, #206357 152%);
+      color: #fff;
+      border-bottom: 1px solid rgba(255,255,255,.12);
+      isolation: isolate;
+    }
+    .input-hero::before {
+      content: '';
+      position: absolute;
+      z-index: -1;
+      inset: 0 0 0 auto;
+      width: 52%;
+      background-image: radial-gradient(circle at 82% 45%, rgba(124,190,169,.18), transparent 62%), repeating-linear-gradient(128deg, transparent 0 48px, rgba(221,247,236,.032) 49px, transparent 50px 98px);
+      pointer-events: none;
+    }
+    .input-hero h2 {
+      font-family: var(--serif);
+      font-weight: 600;
+      font-size: clamp(29px, 3vw, 41px);
+      line-height: 1.04;
+      letter-spacing: -.035em;
+      margin: 0 0 10px;
+      color: #fff;
+    }
+    .input-hero p {
+      max-width: 685px;
+      margin: 0;
+      font-size: 13.5px;
+      line-height: 1.65;
+      font-weight: 400;
+      color: #d9e8ec;
+    }
+    #clearBtn {
+      flex: 0 0 auto;
+      padding: 9px 14px;
+      color: #eaf5f3;
+      background: rgba(255,255,255,.07);
+      border: 1px solid rgba(255,255,255,.27);
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    #clearBtn:hover { background: rgba(255,255,255,.14); }
+    .editor-grid {
+      display: grid;
+      grid-template-columns: repeat(2,minmax(0,1fr));
+      gap: 22px;
+      padding: 28px 32px 24px;
+    }
+    .editor-grid > div { min-width: 0; display: flex; flex-direction: column; gap: 9px; }
+    .editor-grid label {
+      min-height: 29px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 5px 12px;
+      letter-spacing: .015em;
+      text-transform: none;
+      line-height: 1.4;
+      color: #253e50;
+      font-size: 13px;
+      font-weight: 700;
+      margin: 0;
+    }
+    #manuscriptWordCount, #refLineCount {
+      min-width: max-content;
+      background: #eaf0f1;
+      border: 1px solid #e2e9e9;
+      border-radius: 6px;
+      padding: 3px 7px;
+      color: #546a76;
+      font-size: 10.5px;
+      font-weight: 600;
+      line-height: 1.2;
+      font-variant-numeric: tabular-nums;
+    }
+    #manuscriptInput, #referenceInput {
+      width: 100%;
+      min-width: 0;
+      min-height: 268px;
+      height: clamp(268px, 33vh, 360px);
+      resize: vertical;
+      background: #f8faf9;
+      border: 1px solid #ccdadd;
+      border-radius: 12px;
+      padding: 17px 17px;
+      color: #253c4a;
+      font-size: 13px;
+      font-weight: 400;
+      line-height: 1.75;
+      box-shadow: inset 0 2px 4px rgba(31,56,67,.018);
+      transition: border-color .18s, background .18s, box-shadow .18s;
+    }
+    #manuscriptInput::placeholder, #referenceInput::placeholder { color: #758791; opacity: 1; }
+    #manuscriptInput:focus, #referenceInput:focus {
+      background: #fff;
+      border-color: #4f83a3;
+      outline: none;
+      box-shadow: 0 0 0 3px rgba(79,131,163,.13);
+    }
+    .input-actions {
+      padding: 18px 32px 21px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      border-top: 1px solid #e2e9e8;
+      background: #fbfcfb;
+    }
+    .input-actions > label { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+    #narrativeToggle { accent-color: var(--primary); flex-shrink: 0; width: 17px; height: 17px; }
+    .input-actions > label span:nth-of-type(1) { font-size: 12.5px; font-weight: 650; color: #344b5b; }
+    .input-actions > label span:nth-of-type(2) { font-size: 11px; color: #6e7f89; }
+    .input-actions > div { display: flex; align-items: center; gap: 9px; flex-shrink: 0; }
+    #analyzeBtn, #analyzeAndVerifyBtn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 45px;
+      padding: 11px 18px;
+      border: 1px solid var(--primary);
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 650;
+      white-space: nowrap;
+      background: var(--primary);
+      color: white;
+      box-shadow: 0 4px 10px rgba(29,68,97,.12);
+    }
+    #analyzeBtn:hover { background: var(--primary-hover); }
+    #analyzeAndVerifyBtn { border-color: var(--verify); background: var(--verify); box-shadow: 0 4px 10px rgba(23,108,93,.13); }
+    #analyzeAndVerifyBtn:hover { background: var(--verify-hover); }
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(7,minmax(0,1fr));
+      gap: 11px;
+      margin-bottom: 24px;
+    }
+    .summary-grid > div {
+      min-width: 0;
+      position: relative;
+      padding: 15px 14px 14px;
+      min-height: 109px;
+      border-radius: 13px;
+      border: 1px solid #d6e1e4;
+      background: #fff;
+      box-shadow: 0 4px 10px rgba(24,46,58,.035);
+      overflow: hidden;
+    }
+    .summary-grid > div::before { content: ''; position: absolute; inset: 0 0 auto; height: 3px; background: #9fb1bd; }
+    .summary-grid > div:nth-child(2)::before { background: #487daf; }
+    .summary-grid > div:nth-child(3)::before { background: #c36570; }
+    .summary-grid > div:nth-child(4)::before { background: #97a8b3; }
+    .summary-grid > div:nth-child(5)::before { background: #278373; }
+    .summary-grid > div:nth-child(6)::before { background: #b5803c; }
+    .summary-grid > div:nth-child(7)::before { background: #b34b59; }
+    .summary-grid > div:nth-child(5) { background: #f0f8f5; border-color:#cfe3d9; }
+    .summary-grid > div:nth-child(6) { background: #fcf8ef; border-color:#ede0c5; }
+    .summary-grid > div:nth-child(7) { background: #fcf3f3; border-color:#efd5d7; }
+    .summary-grid > div > p:first-child {
+      font-size: 11.5px;
+      font-weight: 650;
+      line-height: 1.35;
+      white-space: normal;
+      text-overflow: clip;
+      min-height: 31px;
+      margin: 0 0 5px;
+    }
+    .summary-grid > div > p[id] {
+      font-size: 31px;
+      line-height: 1.03;
+      letter-spacing: -.045em;
+      font-weight: 740;
+      font-variant-numeric: tabular-nums;
+    }
+    .workspace-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid #d4e0e1;
+      padding-bottom: 12px;
+      gap: 12px;
+    }
+    #tabLinkedBtn, #tabIssuesBtn {
+      min-height: 42px;
+      border-radius: 9px;
+      font-size: 12.5px;
+      letter-spacing: -.01em;
+      padding: 10px 14px;
+      box-shadow: none;
+      border: 1px solid #d4e0e3;
+    }
+    #tabLinkedBtn.bg-indigo-600, #tabIssuesBtn.bg-indigo-600 { background: var(--primary); border-color: var(--primary); }
+    #linkedViewPane:not(.hidden) { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 17px; align-items: start; }
+    #linkedViewPane > div {
+      grid-column: span 1;
+      min-width: 0;
+      border: 1px solid #d6e1e4;
+      border-radius: 15px;
+      background: #fff;
+      box-shadow: 0 12px 28px rgba(27,47,63,.045);
+      overflow: hidden;
+    }
+    #linkedViewPane > div > div:first-child {
+      padding: 17px 18px;
+      background: #fff;
+      border-bottom: 1px solid #dce5e7;
+    }
+    #linkedViewPane h3 { color: #273e50; font-size: 15px; font-weight: 700; letter-spacing: -.02em; }
+    #renderedManuscript {
+      padding: 25px clamp(18px, 2.3vw, 30px) 34px;
+      font-family: var(--serif);
+      font-size: 15.9px;
+      line-height: 1.88;
+      color: #253647;
+      background: #fff;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      overflow-y: auto;
+      min-height: 450px;
+      max-height: 70vh;
+    }
+    #renderedManuscript .cite-chip { font-family: 'Inter', sans-serif; font-size: .85em; }
+    #renderedReferences {
+      min-height: 450px;
+      max-height: 70vh;
+      padding: 14px;
+      overflow-y: auto;
+      background: #f3f6f6;
+    }
+    .ref-card {
+      border-radius: 11px;
+      padding: 13px 13px 13px 16px;
+      box-shadow: 0 3px 10px rgba(42,69,83,.035);
+    }
+    .ref-card > p { font-size: 13px; line-height: 1.66; overflow-wrap: anywhere; color:#354756; }
+    .ref-card button { min-height: 25px; }
+    #refSortSelect { min-height: 34px; border-radius: 8px; }
+    #refFilterPills .filter-pill { border-radius: 7px; font-size: 11px; min-height: 28px; padding: 5px 9px; }
+    #refFilterPills .filter-pill.bg-slate-800 { background: #284a5b; }
+    #issuesViewPane { border: 1px solid #d6e1e4; border-radius: 16px; box-shadow: var(--shadow); }
+    #issuesContent > div { border-bottom: 1px solid #e5ebed; padding: 0 0 19px; }
+    #issuesContent > div:last-child { border: 0; padding-bottom: 0; }
+    #issuesContent > div > h4 { font-size: 14px; }
+    #issuesContent > div p, #issuesContent > div > div > div { line-height: 1.6; }
+    .pane-scroll::-webkit-scrollbar-thumb { background: #bdcbd1; }
+    .pane-scroll { scrollbar-color: #bdcbd1 #f1f4f4; scrollbar-width: thin; }
+    footer {
+      margin: auto 0 0 !important;
+      background: transparent !important;
+      border-top: 1px solid #dce5e6 !important;
+      color: #697c87;
+      box-shadow: none;
+    }
+    footer > div { padding-top: 12px !important; padding-bottom: 12px !important; }
+    #authorWatermark {
+      position: fixed !important;
+      display: block !important;
+      visibility: visible !important;
+      opacity: 1 !important;
+      right: 16px !important;
+      bottom: 12px !important;
+      z-index: 45 !important;
+      pointer-events: none !important;
+      user-select: none !important;
+      max-width: calc(100vw - 32px);
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      padding: 7px 12px 7px 13px;
+      background: #f8fbfa;
+      color: #3c5863;
+      border: 1px solid #beced1;
+      border-left: 3px solid #277c6b;
+      border-radius: 7px;
+      box-shadow: 0 3px 12px rgba(33,55,66,.08);
+      font-size: 10.5px;
+      line-height: 1.1;
+      letter-spacing: .012em;
+      font-weight: 600;
+    }
+    #toastContainer { bottom: 53px; }
+    @media (max-width: 1150px) {
+      .nav-shell { padding: 14px 24px; }
+      .workspace-shell { padding: 24px 24px 28px; }
+      .summary-grid { grid-template-columns: repeat(4,minmax(0,1fr)); }
+      .summary-grid > div { grid-column: auto; }
+      .input-actions { flex-wrap: wrap; }
+    }
+    @media (max-width: 840px) {
+      html { scroll-padding-top: 155px; }
+      .nav-shell { padding: 12px 17px; gap:12px; }
+      .nav-actions { width: 100%; }
+      .nav-actions button { flex: 0 0 auto; }
+      .workspace-shell { padding: 19px 16px 24px; }
+      .editor-grid { grid-template-columns: 1fr; gap: 20px; padding: 23px 21px; }
+      #manuscriptInput, #referenceInput { height: 245px; min-height: 200px; }
+      .input-hero { padding: 25px 22px; gap: 14px; }
+      .input-actions { padding: 17px 21px; }
+      #linkedViewPane:not(.hidden) { grid-template-columns: 1fr; gap: 16px; }
+      #renderedManuscript, #renderedReferences { min-height: 320px; max-height: 65vh; }
+    }
+    @media (max-width: 540px) {
+      .brand-title { font-size: 13.5px !important; }
+      .brand-mark { width: 40px !important; height: 40px !important; }
+      .nav-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .nav-actions button { font-size: 11px; padding: 8px 6px; min-width: 0; white-space: normal; }
+      .input-hero { display: block; padding: 24px 18px; }
+      .input-hero h2 { font-size: 32px; }
+      .input-hero p { font-size: 12.8px; }
+      #clearBtn { margin-top: 14px; }
+      #inputSection { border-radius: 14px; }
+      .editor-grid { padding: 20px 15px; gap: 17px; }
+      .editor-grid label { font-size: 12px; }
+      .input-actions { padding: 16px 15px; align-items: stretch; }
+      .input-actions > div { display: grid; grid-template-columns: 1fr; width: 100%; }
+      #analyzeBtn, #analyzeAndVerifyBtn { width: 100%; }
+      .summary-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+      .summary-grid > div { min-height: 96px; padding: 12px; }
+      .summary-grid > div:nth-child(7) { grid-column: span 2; }
+      .summary-grid > div > p[id] { font-size: 28px; }
+      .workspace-tabs > div:first-child { width: 100%; flex-wrap: wrap; }
+      #tabLinkedBtn, #tabIssuesBtn { padding: 9px 10px; font-size: 11.5px; min-height: 38px; }
+      #renderedReferences { padding: 11px; }
+      .ref-card { padding-right: 11px; }
+      #authorWatermark { right: 10px !important; bottom: 8px !important; font-size: 10px; padding: 6px 10px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+    }
+    @media print {
+      .app-header, footer, #toastContainer { position: static; }
+      #authorWatermark { position: static !important; text-align: right; border: none; box-shadow: none; }
+      body { padding-bottom: 0; background: white; }
+    }
+
+  </style>
+</head>
+<body class="min-h-screen flex flex-col relative">
+
+  <!-- Top Navigation Header -->
+  <header class="app-header bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+    <div class="nav-shell max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
+      <!-- Brand -->
+      <div class="brand-lockup flex items-center gap-3">
+        <div class="brand-mark w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm shrink-0">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title text-sm sm:text-base font-bold text-slate-900 leading-tight">Citation &amp; Reference Cross-Checker</h1>
+          <p class="brand-subtitle text-[11px] text-slate-500">Authenticity verifier · Crossref &amp; OpenAlex</p>
+        </div>
+      </div>
+
+      <!-- Primary Header Actions -->
+      <div class="nav-actions flex flex-wrap items-center gap-2">
+        <button id="headerLoadSampleBtn" type="button" class="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5 text-indigo-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+          Load Sample Data
+        </button>
+
+        <button id="headerAnalyzeBtn" type="button" class="px-3.5 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm transition flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+          </svg>
+          Analyze &amp; Link
+        </button>
+
+        <button id="headerVerifyBtn" type="button" class="px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg shadow-sm transition flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          Verify Authenticity
+        </button>
+
+        <button id="toggleApiSettingsBtn" type="button" class="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5 text-slate-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+          </svg>
+          API Settings
+        </button>
+
+        <button id="toggleInputBtn" type="button" class="hidden px-3 py-1.5 text-xs font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition">
+          Edit Inputs
+        </button>
+      </div>
+    </div>
+
+    <!-- Collapsible API Settings Panel -->
+    <div id="apiSettingsPanel" class="hidden border-t border-slate-200 bg-slate-50/90">
+      <div class="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-4">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+          <!-- Email (mailto) -->
+          <div>
+            <label for="apiEmailInput" class="block text-xs font-semibold text-slate-700 mb-1">
+              Polite Pool Email <span class="font-normal text-slate-400">(optional, mailto)</span>
+            </label>
+            <input
+              id="apiEmailInput"
+              type="email"
+              placeholder="researcher@university.edu"
+              class="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none"
+            />
+            <p class="text-[11px] text-slate-500 mt-1">Routes requests to Crossref &amp; OpenAlex polite pools for faster, more reliable responses.</p>
+          </div>
+
+          <!-- OpenAlex API Key -->
+          <div>
+            <label for="openAlexKeyInput" class="block text-xs font-semibold text-slate-700 mb-1">
+              OpenAlex API Key <span class="font-normal text-slate-400">(optional)</span>
+            </label>
+            <input
+              id="openAlexKeyInput"
+              type="password"
+              placeholder="Paste OpenAlex API key..."
+              class="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none"
+            />
+            <p class="text-[11px] text-slate-500 mt-1">
+              Keyless use allows $0.10/day per network &amp; unlimited free DOI singleton lookups. A free API key increases the daily budget to $1/day.
+            </p>
+          </div>
+
+          <!-- Verification Source Selector -->
+          <div>
+            <label for="apiSourceSelect" class="block text-xs font-semibold text-slate-700 mb-1">
+              Verification Source
+            </label>
+            <select
+              id="apiSourceSelect"
+              class="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none"
+            >
+              <option value="both">Crossref + OpenAlex (Both)</option>
+              <option value="crossref">Crossref Only</option>
+              <option value="openalex">OpenAlex Only</option>
+            </select>
+            <p class="text-[11px] text-slate-500 mt-1">Settings are stored locally in your browser's <code class="text-[10px] bg-slate-200 px-1 rounded">localStorage</code>.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Verification Progress Bar (shown only while verifying) -->
+    <div id="verifyProgressBar" class="hidden border-t border-emerald-200 bg-emerald-50/90">
+      <div class="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3 flex-1 min-w-[220px]">
+          <svg class="w-4 h-4 text-emerald-600 animate-spin shrink-0" fill="none" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+          </svg>
+          <div class="flex-1">
+            <div class="flex items-center justify-between text-xs font-semibold text-emerald-900 mb-1">
+              <span id="verifyProgressText">Verifying reference 1 of 7...</span>
+              <span id="verifyProgressPct">0%</span>
+            </div>
+            <div class="w-full h-1.5 bg-emerald-200 rounded-full overflow-hidden">
+              <div id="verifyProgressFill" class="h-full bg-emerald-600 rounded-full transition-all duration-300" style="width: 0%;"></div>
+            </div>
+          </div>
+        </div>
+        <button id="cancelVerifyBtn" type="button" class="px-3 py-1 text-xs font-semibold text-rose-700 bg-white hover:bg-rose-50 border border-rose-300 rounded-lg transition">
+          Cancel
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="workspace-shell relative z-10 flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 space-y-5">
+
+    <!-- Rate Limit Warning Banner (Non-blocking) -->
+    <div id="rateLimitBanner" class="hidden bg-amber-50 border border-amber-300 rounded-xl px-4 py-3 flex items-start justify-between gap-3 text-xs text-amber-900 shadow-sm">
+      <div class="flex items-start gap-2.5">
+        <svg class="w-4 h-4 text-amber-600 shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+        </svg>
+        <p id="rateLimitBannerText">OpenAlex rate limit reached — add a free API key in API Settings for higher limits; Crossref results are still shown.</p>
+      </div>
+      <button id="dismissRateLimitBtn" type="button" class="text-amber-700 hover:text-amber-900 font-semibold shrink-0">Dismiss</button>
+    </div>
+
+    <!-- Input Section (Collapsible once analyzed) -->
+    <section id="inputSection" class="bg-white rounded-2xl border border-slate-200 shadow-sm transition-all">
+      <div class="input-hero flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div class="hero-content">
+          <h2>Check your manuscript.</h2>
+          <p>Paste your manuscript and full reference list to link in-text citations, identify inconsistencies, and verify publication records.</p>
+        </div>
+        <button id="clearBtn" type="button" class="self-start sm:self-auto px-3 py-1.5 text-xs font-medium text-slate-600 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition">
+          Clear inputs
+        </button>
+      </div>
+
+      <div class="editor-grid grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <!-- Manuscript Text -->
+        <div class="flex flex-col">
+          <label for="manuscriptInput" class="text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5 flex items-center justify-between">
+            <span>Manuscript Text (with in-text citations)</span>
+            <span id="manuscriptWordCount" class="font-normal normal-case text-slate-400">0 words</span>
+          </label>
+          <textarea
+            id="manuscriptInput"
+            rows="9"
+            placeholder="Paste manuscript paragraphs containing citations like (Lal, 2004), (Lal, 2004; Schmidt et al., 2011), (Cotrufo et al., 2013a, 2013b), or Lehmann and Kleber (2015)..."
+            class="w-full rounded-xl border border-slate-300 bg-slate-50/50 p-3.5 text-sm text-slate-800 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition resize-y leading-relaxed"
+          ></textarea>
+        </div>
+
+        <!-- Full Reference List -->
+        <div class="flex flex-col">
+          <label for="referenceInput" class="text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5 flex items-center justify-between">
+            <span>Full Reference List (one per line or blank-line separated)</span>
+            <span id="refLineCount" class="font-normal normal-case text-slate-400">0 entries</span>
+          </label>
+          <textarea
+            id="referenceInput"
+            rows="9"
+            placeholder="Paste your bibliography here (one reference per line). Include DOIs if available for instant verification:&#10;Lal, R. (2004). Soil carbon sequestration impacts on global climate change and food security. Science, 304(5677), 1623-1627. https://doi.org/10.1126/science.1097396"
+            class="w-full rounded-xl border border-slate-300 bg-slate-50/50 p-3.5 text-sm text-slate-800 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition resize-y leading-relaxed"
+          ></textarea>
+        </div>
+      </div>
+
+      <div class="input-actions border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+          <input id="narrativeToggle" type="checkbox" checked class="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+          <span class="text-xs sm:text-sm text-slate-700 font-medium">Detect Narrative Citations</span>
+          <span class="text-xs text-slate-400 hidden sm:inline">(e.g., Lehmann and Kleber (2015), Schmidt et al. (2011))</span>
+        </label>
+
+        <div class="flex items-center gap-2">
+          <button id="analyzeBtn" type="button" class="flex-1 sm:flex-none px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold rounded-xl shadow-sm transition flex items-center justify-center gap-1.5">
+            Analyze &amp; Link
+          </button>
+          <button id="analyzeAndVerifyBtn" type="button" class="flex-1 sm:flex-none px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold rounded-xl shadow-sm transition flex items-center justify-center gap-1.5">
+            Analyze &amp; Verify All
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Results Workspace (Hidden until analysis runs) -->
+    <section id="resultsSection" class="hidden space-y-5">
+
+      <!-- Summary KPI Dashboard Bar -->
+      <div class="summary-grid grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 sm:gap-3" aria-label="Audit summary">
+        <div class="bg-white rounded-xl border border-slate-200 p-3 shadow-sm">
+          <p class="text-[11px] font-medium text-slate-500 truncate">Total In-Text Citations</p>
+          <p id="statTotalCitations" class="text-xl font-bold text-slate-900 mt-0.5">0</p>
+        </div>
+        <div class="bg-white rounded-xl border border-indigo-200 p-3 shadow-sm">
+          <p class="text-[11px] font-medium text-indigo-700 truncate">Matched Refs</p>
+          <p id="statMatchedRefs" class="text-xl font-bold text-indigo-700 mt-0.5">0</p>
+        </div>
+        <div class="bg-white rounded-xl border border-rose-200 p-3 shadow-sm">
+          <p class="text-[11px] font-medium text-rose-700 truncate">Missing / Typo Cites</p>
+          <p id="statMissingTypo" class="text-xl font-bold text-rose-600 mt-0.5">0</p>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 p-3 shadow-sm">
+          <p class="text-[11px] font-medium text-slate-600 truncate">Uncited Refs</p>
+          <p id="statUncited" class="text-xl font-bold text-slate-700 mt-0.5">0</p>
+        </div>
+        <div class="bg-emerald-50/70 rounded-xl border border-emerald-200 p-3 shadow-sm">
+          <p class="text-[11px] font-semibold text-emerald-800 truncate">Verified Authentic</p>
+          <p id="statVerified" class="text-xl font-bold text-emerald-700 mt-0.5">0</p>
+        </div>
+        <div class="bg-amber-50/70 rounded-xl border border-amber-200 p-3 shadow-sm">
+          <p class="text-[11px] font-semibold text-amber-800 truncate">Partial / Mismatch</p>
+          <p id="statMismatch" class="text-xl font-bold text-amber-600 mt-0.5">0</p>
+        </div>
+        <div class="bg-rose-50/70 rounded-xl border border-rose-300 p-3 shadow-sm col-span-2 sm:col-span-1">
+          <p class="text-[11px] font-semibold text-rose-800 truncate">Suspected Fake</p>
+          <p id="statFake" class="text-xl font-bold text-rose-700 mt-0.5">0</p>
+        </div>
+      </div>
+
+      <!-- Workspace Tabs & Legend -->
+      <div class="workspace-tabs flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+        <div class="flex items-center gap-2">
+          <button id="tabLinkedBtn" type="button" class="px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl bg-indigo-600 text-white shadow-sm transition">
+            Split-Pane Cross-Checker
+          </button>
+          <button id="tabIssuesBtn" type="button" class="px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 transition flex items-center gap-2">
+            Issues &amp; Authenticity Audit
+            <span id="issuesCountBadge" class="px-2 py-0.5 text-[11px] rounded-full bg-rose-100 text-rose-700 font-bold">0</span>
+          </button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+          <span class="inline-flex items-center gap-1.5">
+            <span class="w-3 h-3 rounded bg-indigo-100 border border-indigo-400"></span> Matched
+          </span>
+          <span class="inline-flex items-center gap-1.5">
+            <span class="w-3 h-3 rounded bg-amber-100 border border-amber-400"></span> Typo / Fuzzy
+          </span>
+          <span class="inline-flex items-center gap-1.5">
+            <span class="w-3 h-3 rounded bg-rose-100 border-b-2 border-dashed border-rose-500"></span> Missing Ref
+          </span>
+        </div>
+      </div>
+
+      <!-- TAB 1: Split-Pane Cross-Checker -->
+      <div id="linkedViewPane" class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+        <!-- Left Pane: Highlighted Manuscript Text -->
+        <div class="lg:col-span-6 xl:col-span-6 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col overflow-hidden">
+          <div class="px-5 py-3 border-b border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-semibold text-slate-900">Manuscript Text</h3>
+              <p class="text-[11px] text-slate-500">Select a highlighted citation to locate its reference.</p>
+            </div>
+            <button id="clearSelectionBtn" type="button" class="hidden px-2.5 py-1 text-[11px] font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg border border-indigo-200 transition">
+              Clear Highlight
+            </button>
+          </div>
+          <div id="renderedManuscript" class="p-5 sm:p-6 text-sm sm:text-[15px] leading-7 text-slate-800 whitespace-pre-wrap max-h-[70vh] overflow-y-auto pane-scroll">
+            <!-- Rendered manuscript injected here -->
+          </div>
+        </div>
+
+        <!-- Right Pane: Reference List with Authenticity Controls -->
+        <div class="lg:col-span-6 xl:col-span-6 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col overflow-hidden">
+          <div class="px-4 py-3 border-b border-slate-100 bg-slate-50/70 space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 class="text-sm font-semibold text-slate-900">Reference List &amp; Verification</h3>
+              <select id="refSortSelect" class="text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 outline-none focus:border-indigo-500">
+                <option value="original">Sort: Original Order</option>
+                <option value="most">Sort: Most Cited</option>
+                <option value="least">Sort: Least Cited</option>
+                <option value="status">Sort: Verification Status</option>
+              </select>
+            </div>
+
+            <!-- Filter Pills -->
+            <div id="refFilterPills" class="flex flex-wrap gap-1.5">
+              <button data-filter="all" class="filter-pill px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-800 text-white transition">All</button>
+              <button data-filter="cited" class="filter-pill px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 transition">Cited</button>
+              <button data-filter="uncited" class="filter-pill px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 transition">Uncited</button>
+              <button data-filter="verified" class="filter-pill px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white text-emerald-700 border border-emerald-200 hover:bg-emerald-50 transition">Verified</button>
+              <button data-filter="mismatch" class="filter-pill px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white text-amber-700 border border-amber-200 hover:bg-amber-50 transition">Mismatch</button>
+              <button data-filter="fake" class="filter-pill px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white text-rose-700 border border-rose-200 hover:bg-rose-50 transition">Suspected Fake</button>
+              <button data-filter="unverified" class="filter-pill px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white text-slate-500 border border-slate-200 hover:bg-slate-100 transition">Unverified</button>
+            </div>
+          </div>
+
+          <div id="renderedReferences" class="p-3.5 space-y-3 max-h-[70vh] overflow-y-auto pane-scroll">
+            <!-- Reference cards injected here -->
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: Issues & Authenticity Audit -->
+      <div id="issuesViewPane" class="hidden bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 space-y-6">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div>
+            <h3 class="text-base font-semibold text-slate-900">Issues &amp; Authenticity Audit Report</h3>
+            <p class="text-xs text-slate-500 mt-0.5">Consolidated view of suspected fake references, metadata mismatches, missing citations, typos, and uncited entries.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="exportCsvBtn" type="button" class="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition flex items-center gap-1.5">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+              Export CSV
+            </button>
+            <button id="exportTxtBtn" type="button" class="px-3.5 py-2 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition flex items-center gap-1.5">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
+              Export TXT
+            </button>
+          </div>
+        </div>
+
+        <div id="issuesContent" class="space-y-6">
+          <!-- Audit sections injected here -->
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="relative z-10 bg-white/80 backdrop-blur-sm border-t border-slate-200 mt-8">
+    <div class="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+      <p class="font-medium text-slate-600">Released under the MIT License</p>
+      <p class="text-[11px] text-slate-400">Powered by Crossref &amp; OpenAlex Open Scholarly APIs</p>
+    </div>
+  </footer>
+
+  <!-- Single persistent author attribution -->
+  <div id="authorWatermark" role="note">Conceptualized by Debnath Sarkar</div>
+
+  <!-- Floating Tooltip -->
+  <div id="floatingTooltip" class="bg-slate-900 text-white text-xs rounded-xl px-3.5 py-2.5 shadow-xl border border-slate-700 leading-relaxed"></div>
+
+  <!-- Toast Notification Container (positioned above bottom-right pill) -->
+  <div id="toastContainer" class="fixed bottom-12 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <script>
+    /**
+     * ============================================================================
+     * CITATION & REFERENCE CROSS-CHECKER + LIVE AUTHENTICITY VERIFIER
+     * ============================================================================
+     */
+
+    const COLOR_PALETTE = [
+      { bg: '#e0e7ff', border: '#818cf8', text: '#3730a3', dot: '#4f46e5' }, // Indigo
+      { bg: '#dcfce7', border: '#4ade80', text: '#166534', dot: '#16a34a' }, // Emerald
+      { bg: '#e0f2fe', border: '#38bdf8', text: '#075985', dot: '#0284c7' }, // Sky
+      { bg: '#f3e8ff', border: '#c084fc', text: '#6b21a8', dot: '#9333ea' }, // Purple
+      { bg: '#fce7f3', border: '#f472b6', text: '#9d174d', dot: '#db2777' }, // Pink
+      { bg: '#ccfbf1', border: '#2dd4bf', text: '#115e59', dot: '#0d9488' }, // Teal
+      { bg: '#dbeafe', border: '#60a5fa', text: '#1e40af', dot: '#2563eb' }, // Blue
+      { bg: '#ecfccb', border: '#a3e635', text: '#3f6212', dot: '#65a30d' }, // Lime
+      { bg: '#fae8ff', border: '#e879f9', text: '#86198f', dot: '#c026d3' }, // Fuchsia
+      { bg: '#cffafe', border: '#22d3ee', text: '#155e75', dot: '#0891b2' }, // Cyan
+      { bg: '#ede9fe', border: '#a78bfa', text: '#5b21b6', dot: '#7c3aed' }, // Violet
+      { bg: '#ffedd5', border: '#fb923c', text: '#9a3412', dot: '#ea580c' }, // Orange
+    ];
+
+    const STORAGE_KEYS = {
+      email: 'ccv_api_email',
+      openAlexKey: 'ccv_openalex_key',
+      source: 'ccv_api_source',
+    };
+
+    const appState = {
+      manuscript: '',
+      references: [],
+      citations: [],
+      activeRefId: null,
+      occIndexByRef: {},     // { [refId]: currentIndex }
+      expandedDrawers: new Set(),
+      currentFilter: 'all',
+      currentSort: 'original',
+      isVerifying: false,
+      abortController: null,
+      openAlexRateLimited: false,
+    };
+
+    // DOM Cache
+    const el = {
+      headerLoadSampleBtn: document.getElementById('headerLoadSampleBtn'),
+      headerAnalyzeBtn: document.getElementById('headerAnalyzeBtn'),
+      headerVerifyBtn: document.getElementById('headerVerifyBtn'),
+      toggleApiSettingsBtn: document.getElementById('toggleApiSettingsBtn'),
+      toggleInputBtn: document.getElementById('toggleInputBtn'),
+      apiSettingsPanel: document.getElementById('apiSettingsPanel'),
+      apiEmailInput: document.getElementById('apiEmailInput'),
+      openAlexKeyInput: document.getElementById('openAlexKeyInput'),
+      apiSourceSelect: document.getElementById('apiSourceSelect'),
+      verifyProgressBar: document.getElementById('verifyProgressBar'),
+      verifyProgressText: document.getElementById('verifyProgressText'),
+      verifyProgressPct: document.getElementById('verifyProgressPct'),
+      verifyProgressFill: document.getElementById('verifyProgressFill'),
+      cancelVerifyBtn: document.getElementById('cancelVerifyBtn'),
+      rateLimitBanner: document.getElementById('rateLimitBanner'),
+      rateLimitBannerText: document.getElementById('rateLimitBannerText'),
+      dismissRateLimitBtn: document.getElementById('dismissRateLimitBtn'),
+      inputSection: document.getElementById('inputSection'),
+      manuscriptInput: document.getElementById('manuscriptInput'),
+      referenceInput: document.getElementById('referenceInput'),
+      manuscriptWordCount: document.getElementById('manuscriptWordCount'),
+      refLineCount: document.getElementById('refLineCount'),
+      narrativeToggle: document.getElementById('narrativeToggle'),
+      clearBtn: document.getElementById('clearBtn'),
+      analyzeBtn: document.getElementById('analyzeBtn'),
+      analyzeAndVerifyBtn: document.getElementById('analyzeAndVerifyBtn'),
+      resultsSection: document.getElementById('resultsSection'),
+      statTotalCitations: document.getElementById('statTotalCitations'),
+      statMatchedRefs: document.getElementById('statMatchedRefs'),
+      statMissingTypo: document.getElementById('statMissingTypo'),
+      statUncited: document.getElementById('statUncited'),
+      statVerified: document.getElementById('statVerified'),
+      statMismatch: document.getElementById('statMismatch'),
+      statFake: document.getElementById('statFake'),
+      issuesCountBadge: document.getElementById('issuesCountBadge'),
+      tabLinkedBtn: document.getElementById('tabLinkedBtn'),
+      tabIssuesBtn: document.getElementById('tabIssuesBtn'),
+      linkedViewPane: document.getElementById('linkedViewPane'),
+      issuesViewPane: document.getElementById('issuesViewPane'),
+      renderedManuscript: document.getElementById('renderedManuscript'),
+      clearSelectionBtn: document.getElementById('clearSelectionBtn'),
+      renderedReferences: document.getElementById('renderedReferences'),
+      refSortSelect: document.getElementById('refSortSelect'),
+      refFilterPills: document.getElementById('refFilterPills'),
+      issuesContent: document.getElementById('issuesContent'),
+      exportCsvBtn: document.getElementById('exportCsvBtn'),
+      exportTxtBtn: document.getElementById('exportTxtBtn'),
+      tooltip: document.getElementById('floatingTooltip'),
+      toastContainer: document.getElementById('toastContainer'),
+    };
+
+    /**
+     * ============================================================================
+     * UTILITY & TEXT SIMILARITY FUNCTIONS
+     * ============================================================================
+     */
+
+    function normalizeName(name) {
+      if (!name) return '';
+      return name
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[’']/g, "'")
+        .replace(/[^a-z0-9'\-\s]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    function normalizeTitle(str) {
+      if (!str) return '';
+      return str
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    function levenshtein(a, b) {
+      if (a === b) return 0;
+      if (!a.length) return b.length;
+      if (!b.length) return a.length;
+      const matrix = Array.from({ length: b.length + 1 }, (_, i) => [i]);
+      for (let j = 0; j <= a.length; j++) matrix[0][j] = j;
+      for (let i = 1; i <= b.length; i++) {
+        for (let j = 1; j <= a.length; j++) {
+          const cost = b[i - 1] === a[j - 1] ? 0 : 1;
+          matrix[i][j] = Math.min(
+            matrix[i - 1][j] + 1,
+            matrix[i][j - 1] + 1,
+            matrix[i - 1][j - 1] + cost
+          );
+        }
+      }
+      return matrix[b.length][a.length];
+    }
+
+    // Combined Jaccard word overlap + Levenshtein title similarity (0..1)
+    function computeTitleSimilarity(titleA, titleB) {
+      const a = normalizeTitle(titleA);
+      const b = normalizeTitle(titleB);
+      if (!a || !b) return 0;
+      if (a === b) return 1;
+
+      const wordsA = new Set(a.split(' ').filter(w => w.length > 1));
+      const wordsB = new Set(b.split(' ').filter(w => w.length > 1));
+      if (wordsA.size === 0 || wordsB.size === 0) return 0;
+
+      let intersection = 0;
+      wordsA.forEach(w => { if (wordsB.has(w)) intersection++; });
+      const union = new Set([...wordsA, ...wordsB]).size;
+      const jaccard = union > 0 ? intersection / union : 0;
+
+      // Containment helps when extracted title includes/excludes a subtitle
+      const containment = intersection / Math.min(wordsA.size, wordsB.size);
+
+      // Levenshtein normalized similarity (capped for performance on very long strings)
+      const sa = a.slice(0, 180);
+      const sb = b.slice(0, 180);
+      const maxLen = Math.max(sa.length, sb.length);
+      const levSim = maxLen > 0 ? 1 - levenshtein(sa, sb) / maxLen : 0;
+
+      return Math.min(1, Math.max(jaccard * 0.65 + levSim * 0.35, containment * 0.78));
+    }
+
+    function cleanDoi(rawDoi) {
+      if (!rawDoi) return '';
+      return rawDoi
+        .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '')
+        .replace(/^doi:\s*/i, '')
+        .replace(/[.,;)\]]+$/, '')
+        .trim();
+    }
+
+    function sleep(ms) {
+      return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    function showToast(message, type = 'info') {
+      const colors = {
+        info: 'bg-slate-900 text-white',
+        success: 'bg-emerald-700 text-white',
+        warning: 'bg-amber-600 text-white',
+        error: 'bg-rose-700 text-white',
+      };
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto px-4 py-2.5 rounded-xl text-xs font-medium shadow-lg transition-all duration-300 transform translate-y-2 opacity-0 ${colors[type] || colors.info}`;
+      toast.textContent = message;
+      el.toastContainer.appendChild(toast);
+      requestAnimationFrame(() => toast.classList.remove('translate-y-2', 'opacity-0'));
+      setTimeout(() => {
+        toast.classList.add('translate-y-2', 'opacity-0');
+        setTimeout(() => toast.remove(), 300);
+      }, 3000);
+    }
+
+    /**
+     * ============================================================================
+     * REFERENCE LIST PARSER (WITH DOI & TITLE EXTRACTION)
+     * ============================================================================
+     */
+    function parseReferenceList(rawText) {
+      const lines = rawText
+        .split(/\n+/)
+        .map(l => l.trim())
+        .filter(l => l.length > 5);
+
+      return lines.map((line, index) => {
+        // 1. Extract DOI
+        const doiMatch = line.match(/10\.\d{4,9}\/[-._;()/:A-Z0-9]+/i);
+        const doi = doiMatch ? cleanDoi(doiMatch[0]) : '';
+
+        // 2. Extract Year
+        let year = '';
+        let yearIndex = -1;
+        let yearEndIndex = -1;
+
+        const parenYearMatch = line.match(/\(((?:19|20)\d{2}[a-z]?)\)/i);
+        if (parenYearMatch) {
+          year = parenYearMatch[1].toLowerCase();
+          yearIndex = parenYearMatch.index;
+          yearEndIndex = yearIndex + parenYearMatch[0].length;
+        } else {
+          const plainYearMatch = line.match(/(?:^|\s|\.)((?:19|20)\d{2}[a-z]?)(?:\.|,|\s|$)/i);
+          if (plainYearMatch) {
+            year = plainYearMatch[1].toLowerCase();
+            yearIndex = plainYearMatch.index;
+            yearEndIndex = yearIndex + plainYearMatch[0].length;
+          }
+        }
+
+        // 3. Extract Probable Title (text after year up to the next period/question mark)
+        let extractedTitle = '';
+        if (yearEndIndex > 0) {
+          let afterYear = line.slice(yearEndIndex).replace(/^[\s.,:;-]+/, '');
+          // Remove trailing DOI URL if present
+          afterYear = afterYear.replace(/https?:\/\/(?:dx\.)?doi\.org\/\S+/gi, '').trim();
+          const titleEndMatch = afterYear.match(/^(.+?)(?:\.\s+[A-Z]|\?\s+[A-Z]|\.\s*$)/);
+          if (titleEndMatch && titleEndMatch[1].length >= 10) {
+            extractedTitle = titleEndMatch[1].trim();
+          } else {
+            extractedTitle = afterYear.split('.')[0].trim();
+          }
+        } else {
+          extractedTitle = line.replace(/https?:\/\/\S+/g, '').slice(0, 140).trim();
+        }
+
+        // 4. Extract Primary & Second Author Surnames
+        const authorPart = yearIndex > 0 ? line.slice(0, yearIndex).trim() : line.slice(0, 60).trim();
+        const cleanAuthorPart = authorPart.replace(/[\s.,;(&]+$/, '');
+        const hasAmp = /\s(&|and)\s/i.test(cleanAuthorPart);
+        const commaSegments = cleanAuthorPart.split(',');
+
+        let primarySurname = '';
+        let secondSurname = '';
+        let isEtAl = false;
+
+        if (commaSegments.length > 0) {
+          let firstCandidate = commaSegments[0].trim();
+          if (commaSegments.length === 1) {
+            firstCandidate = cleanAuthorPart.split(/\s(&|and)\s/i)[0].trim();
+          }
+          primarySurname = firstCandidate.replace(/\.$/, '').trim();
+        }
+
+        if (hasAmp) {
+          const partsByAmp = cleanAuthorPart.split(/\s(?:&|and)\s/i);
+          const beforeAmp = partsByAmp[0];
+          const afterAmp = partsByAmp[1] || '';
+          const authorBlocksBefore = beforeAmp.split(/\.,\s*/).filter(Boolean);
+          if (authorBlocksBefore.length >= 2) {
+            isEtAl = true;
+          } else {
+            if (afterAmp.includes(',')) {
+              secondSurname = afterAmp.split(',')[0].replace(/\.$/, '').trim();
+            } else {
+              const tokens = afterAmp.trim().split(/\s+/);
+              secondSurname = tokens[tokens.length - 1].replace(/\.$/, '').trim();
+            }
+          }
+        } else if (/et\s+al\.?/i.test(cleanAuthorPart)) {
+          isEtAl = true;
+        }
+
+        const displayShort = isEtAl
+          ? `${primarySurname} et al., ${year}`
+          : secondSurname
+          ? `${primarySurname} & ${secondSurname}, ${year}`
+          : `${primarySurname}, ${year}`;
+
+        return {
+          id: `ref-${index}`,
+          originalIndex: index,
+          raw: line,
+          doi,
+          extractedTitle,
+          primarySurname,
+          normPrimary: normalizeName(primarySurname),
+          secondSurname,
+          normSecond: normalizeName(secondSurname),
+          isEtAl,
+          year,
+          yearNum: parseInt(year.replace(/[a-z]/gi, ''), 10) || 0,
+          displayShort,
+          color: COLOR_PALETTE[index % COLOR_PALETTE.length],
+          exactCount: 0,
+          fuzzyCount: 0,
+          occurrences: [],
+          verification: {
+            status: 'unverified', // 'unverified' | 'checking' | 'verified' | 'mismatch' | 'fake' | 'error'
+            titleSimilarity: 0,
+            authorMatch: false,
+            yearMatch: null,      // 'exact' | 'near' | 'mismatch' | null
+            doiStatus: 'none',    // 'valid' | 'not_found' | 'hijacked' | 'none'
+            discrepancies: [],
+            crossref: null,
+            openalex: null,
+            bestRecord: null,
+            checkedAt: null,
+          },
+        };
+      });
+    }
+
+    /**
+     * ============================================================================
+     * MANUSCRIPT CITATION PARSER (PARENTHETICAL, MULTI-YEAR & NARRATIVE)
+     * ============================================================================
+     */
+    function parseManuscriptCitations(text, includeNarrative) {
+      const detections = [];
+
+      // Parses a segment like "Cotrufo et al., 2013a, 2013b" into 1 or more citation items
+      function parseCitationSegment(rawSeg, segStart) {
+        const yearRegex = /((?:19|20)\d{2}[a-z]?)\b/gi;
+        const years = [];
+        let ym;
+        while ((ym = yearRegex.exec(rawSeg)) !== null) {
+          years.push({ year: ym[1].toLowerCase(), index: ym.index, len: ym[1].length });
+        }
+        if (years.length === 0) return [];
+
+        let authorPart = rawSeg.slice(0, years[0].index).trim();
+        authorPart = authorPart.replace(/^(?:e\.g\.|i\.e\.|see also|see|cf\.|for example|e\.g|compare)\s*,?\s*/i, '');
+        authorPart = authorPart.replace(/[\s,()]+$/, '').trim();
+        if (!authorPart || authorPart.length < 2) return [];
+
+        const isEtAl = /\bet\s+al\.?$/i.test(authorPart);
+        const cleaned = authorPart.replace(/\bet\s+al\.?$/i, '').replace(/[\s,]+$/, '').trim();
+
+        let primarySurname = cleaned;
+        let secondSurname = '';
+        if (/\s(?:&|and)\s/i.test(cleaned)) {
+          const parts = cleaned.split(/\s(?:&|and)\s/i);
+          primarySurname = parts[0].trim();
+          secondSurname = parts[1] ? parts[1].trim() : '';
+        }
+
+        // If single year, highlight whole segment; if multiple years (e.g. 2013a, 2013b), split spans cleanly
+        return years.map((yObj, idx) => {
+          const itemStart = idx === 0 ? segStart : segStart + yObj.index;
+          const itemEnd = idx === 0 ? segStart + yObj.index + yObj.len : segStart + yObj.index + yObj.len;
+          const rawSlice = text.slice(itemStart, itemEnd);
+          return {
+            start: itemStart,
+            end: itemEnd,
+            rawSegment: rawSlice,
+            primarySurname,
+            normPrimary: normalizeName(primarySurname),
+            secondSurname,
+            normSecond: normalizeName(secondSurname),
+            isEtAl,
+            year: yObj.year,
+            yearNum: parseInt(yObj.year.replace(/[a-z]/gi, ''), 10) || 0,
+          };
+        });
+      }
+
+      // 1. Parenthetical Citations
+      const parenRegex = /\(([^()]*?(?:19|20)\d{2}[a-z]?[^()]*?)\)/gi;
+      let match;
+      while ((match = parenRegex.exec(text)) !== null) {
+        const start = match.index;
+        const end = start + match[0].length;
+        const inner = match[1];
+        const rawSegments = inner.split(';');
+        const parsedItems = [];
+        let cursor = start + 1;
+
+        for (let i = 0; i < rawSegments.length; i++) {
+          const seg = rawSegments[i];
+          const items = parseCitationSegment(seg, cursor);
+          parsedItems.push(...items);
+          cursor += seg.length + 1;
+        }
+
+        if (parsedItems.length > 0) {
+          detections.push({ type: 'parenthetical', start, end, items: parsedItems });
+        }
+      }
+
+      // 2. Narrative Citations (e.g., "Lehmann and Kleber (2015)", "Schmidt et al. (2011)")
+      if (includeNarrative) {
+        const narrativeRegex = /\b((?:(?:van|von|de|del|der|la|le|di|da|mc|mac)\s+)*[A-Z\u00C0-\u024F][A-Za-z\u00C0-\u024F'\-]+(?:\s+(?:&|and)\s+(?:(?:van|von|de|del|der|la|le|di|da|mc|mac)\s+)*[A-Z\u00C0-\u024F][A-Za-z\u00C0-\u024F'\-]+)?(?:\s+et\s+al\.?)?)\s*\(((?:19|20)\d{2}[a-z]?)\)/g;
+        while ((match = narrativeRegex.exec(text)) !== null) {
+          const start = match.index;
+          const end = start + match[0].length;
+          const overlaps = detections.some(d => !(end <= d.start || start >= d.end));
+          if (overlaps) continue;
+
+          const synthetic = `${match[1]}, ${match[2]}`;
+          const items = parseCitationSegment(synthetic, start);
+          if (items.length > 0) {
+            items[0].start = start;
+            items[0].end = end;
+            items[0].rawSegment = match[0];
+            detections.push({ type: 'narrative', start, end, items });
+          }
+        }
+      }
+
+      const flatCitations = [];
+      let citeCounter = 0;
+      detections
+        .sort((a, b) => a.start - b.start)
+        .forEach(det => {
+          det.items.forEach(item => {
+            const leading = item.rawSegment.length - item.rawSegment.trimStart().length;
+            const trailing = item.rawSegment.length - item.rawSegment.trimEnd().length;
+            flatCitations.push({
+              id: `cite-${citeCounter++}`,
+              type: det.type,
+              start: item.start + leading,
+              end: item.end - trailing,
+              raw: item.rawSegment.trim(),
+              primarySurname: item.primarySurname,
+              normPrimary: item.normPrimary,
+              secondSurname: item.secondSurname,
+              normSecond: item.normSecond,
+              isEtAl: item.isEtAl,
+              year: item.year,
+              yearNum: item.yearNum,
+              status: 'missing',
+              matchedRefId: null,
+              fuzzyReason: '',
+            });
+          });
+        });
+
+      return flatCitations;
+    }
+
+    /**
+     * ============================================================================
+     * IN-TEXT TO REFERENCE MATCHING ENGINE
+     * ============================================================================
+     */
+    function matchCitationsToReferences(citations, references) {
+      citations.forEach(cite => {
+        // 1. Exact Match
+        const exactRef = references.find(ref => {
+          if (ref.normPrimary !== cite.normPrimary) return false;
+          if (ref.year !== cite.year) return false;
+          if (cite.normSecond && ref.normSecond && cite.normSecond !== ref.normSecond) return false;
+          return true;
+        });
+
+        if (exactRef) {
+          cite.status = 'exact';
+          cite.matchedRefId = exactRef.id;
+          exactRef.exactCount += 1;
+          exactRef.occurrences.push(cite.id);
+          return;
+        }
+
+        // 2. Fuzzy Match (Typos or Year/Suffix Discrepancy)
+        let bestFuzzy = null;
+        let bestReason = '';
+        let bestScore = 99;
+
+        for (const ref of references) {
+          const dist = levenshtein(cite.normPrimary, ref.normPrimary);
+          if (dist >= 1 && dist <= 2 && ref.year === cite.year && cite.normPrimary.length >= 3) {
+            if (dist < bestScore) {
+              bestScore = dist;
+              bestFuzzy = ref;
+              bestReason = `Possible surname typo: did you mean "${ref.displayShort}"?`;
+            }
+          } else if (dist === 0 && ref.yearNum === cite.yearNum && ref.year !== cite.year) {
+            if (0.5 < bestScore) {
+              bestScore = 0.5;
+              bestFuzzy = ref;
+              bestReason = `Year suffix mismatch (${cite.year} vs ${ref.year}): did you mean "${ref.displayShort}"?`;
+            }
+          } else if (dist === 0 && Math.abs(ref.yearNum - cite.yearNum) === 1) {
+            if (1.5 < bestScore) {
+              bestScore = 1.5;
+              bestFuzzy = ref;
+              bestReason = `Possible year typo (${cite.year} vs ${ref.year}): did you mean "${ref.displayShort}"?`;
+            }
+          } else if (dist === 0 && ref.year === cite.year && cite.normSecond && ref.normSecond) {
+            const secDist = levenshtein(cite.normSecond, ref.normSecond);
+            if (secDist >= 1 && secDist <= 2 && 1.2 < bestScore) {
+              bestScore = 1.2;
+              bestFuzzy = ref;
+              bestReason = `Possible co-author typo: did you mean "${ref.displayShort}"?`;
+            }
+          }
+        }
+
+        if (bestFuzzy) {
+          cite.status = 'fuzzy';
+          cite.matchedRefId = bestFuzzy.id;
+          cite.fuzzyReason = bestReason;
+          bestFuzzy.fuzzyCount += 1;
+          bestFuzzy.occurrences.push(cite.id);
+        } else {
+          cite.status = 'missing';
+          cite.matchedRefId = null;
+        }
+      });
+    }
+
+    /**
+     * ============================================================================
+     * LIVE AUTHENTICITY VERIFICATION ENGINE (CROSSREF + OPENALEX)
+     * ============================================================================
+     */
+
+    function getApiConfig() {
+      return {
+        email: el.apiEmailInput.value.trim(),
+        openAlexKey: el.openAlexKeyInput.value.trim(),
+        source: el.apiSourceSelect.value,
+      };
+    }
+
+    function normalizeCrossrefWork(item) {
+      if (!item) return null;
+      const title = Array.isArray(item.title) ? (item.title[0] || '') : (item.title || '');
+      const authors = Array.isArray(item.author)
+        ? item.author.map(a => a.family || a.name || '').filter(Boolean)
+        : [];
+      const dateParts =
+        item.published?.['date-parts']?.[0] ||
+        item['published-print']?.['date-parts']?.[0] ||
+        item['published-online']?.['date-parts']?.[0] ||
+        item.issued?.['date-parts']?.[0] ||
+        [];
+      const year = dateParts[0] ? parseInt(dateParts[0], 10) : null;
+      const journal = Array.isArray(item['container-title']) ? (item['container-title'][0] || '') : '';
+      const doi = cleanDoi(item.DOI || '');
+      return {
+        source: 'Crossref',
+        title,
+        authors,
+        year,
+        journal,
+        doi,
+        url: doi ? `https://doi.org/${doi}` : (item.URL || ''),
+      };
+    }
+
+    function normalizeOpenAlexWork(item) {
+      if (!item) return null;
+      const title = item.title || item.display_name || '';
+      const authors = Array.isArray(item.authorships)
+        ? item.authorships.map(a => {
+            const name = a.author?.display_name || '';
+            const parts = name.trim().split(/\s+/);
+            return parts[parts.length - 1] || name;
+          }).filter(Boolean)
+        : [];
+      const year = item.publication_year ? parseInt(item.publication_year, 10) : null;
+      const journal = item.primary_location?.source?.display_name || '';
+      const doi = cleanDoi(item.doi || '');
+      return {
+        source: 'OpenAlex',
+        title,
+        authors,
+        year,
+        journal,
+        doi,
+        openAlexUrl: item.id || '',
+        url: doi ? `https://doi.org/${doi}` : (item.id || ''),
+      };
+    }
+
+    async function queryCrossref(ref, config, signal) {
+      const mailtoParam = config.email ? `mailto=${encodeURIComponent(config.email)}` : '';
+      let doiResult = null;
+      let doiNotFound = false;
+
+      // 1. Direct DOI lookup if DOI present
+      if (ref.doi) {
+        const url = `https://api.crossref.org/works/${encodeURIComponent(ref.doi)}${mailtoParam ? '?' + mailtoParam : ''}`;
+        const res = await fetch(url, { signal });
+        if (res.ok) {
+          const data = await res.json();
+          doiResult = normalizeCrossrefWork(data.message);
+        } else if (res.status === 404) {
+          doiNotFound = true;
+        } else if (res.status === 429) {
+          throw { code: 429, api: 'Crossref' };
+        }
+      }
+
+      // If DOI resolved AND title matches reasonably, return it immediately
+      if (doiResult) {
+        const sim = computeTitleSimilarity(ref.extractedTitle, doiResult.title);
+        if (sim >= 0.45) {
+          return { record: doiResult, via: 'doi', doiNotFound: false, doiHijacked: false };
+        }
+        // Otherwise DOI resolved to a DIFFERENT paper (hijacked / wrong DOI)
+        return { record: doiResult, via: 'doi', doiNotFound: false, doiHijacked: true };
+      }
+
+      // 2. Bibliographic search fallback
+      const queryStr = ref.raw.replace(/https?:\/\/\S+/g, '').slice(0, 300);
+      const searchUrl = `https://api.crossref.org/works?query.bibliographic=${encodeURIComponent(queryStr)}&rows=3${mailtoParam ? '&' + mailtoParam : ''}`;
+      const sRes = await fetch(searchUrl, { signal });
+      if (sRes.status === 429) throw { code: 429, api: 'Crossref' };
+      if (!sRes.ok) throw { code: sRes.status, api: 'Crossref' };
+      const sData = await sRes.json();
+      const items = (sData.message?.items || []).map(normalizeCrossrefWork).filter(Boolean);
+
+      // Pick best candidate by title similarity
+      let best = null;
+      let bestSim = -1;
+      for (const item of items) {
+        const sim = computeTitleSimilarity(ref.extractedTitle, item.title);
+        if (sim > bestSim) {
+          bestSim = sim;
+          best = item;
+        }
+      }
+      return { record: best, via: 'search', doiNotFound, doiHijacked: false };
+    }
+
+    async function queryOpenAlex(ref, config, signal) {
+      const params = [];
+      if (config.email) params.push(`mailto=${encodeURIComponent(config.email)}`);
+      if (config.openAlexKey) params.push(`api_key=${encodeURIComponent(config.openAlexKey)}`);
+      const qs = params.length ? `?${params.join('&')}` : '';
+
+      let doiResult = null;
+      let doiNotFound = false;
+
+      // 1. Direct DOI singleton lookup (free on OpenAlex)
+      if (ref.doi) {
+        const url = `https://api.openalex.org/works/https://doi.org/${encodeURIComponent(ref.doi)}${qs}`;
+        const res = await fetch(url, { signal });
+        if (res.ok) {
+          const data = await res.json();
+          doiResult = normalizeOpenAlexWork(data);
+        } else if (res.status === 404) {
+          doiNotFound = true;
+        } else if (res.status === 429) {
+          throw { code: 429, api: 'OpenAlex' };
+        }
+      }
+
+      if (doiResult) {
+        const sim = computeTitleSimilarity(ref.extractedTitle, doiResult.title);
+        if (sim >= 0.45) {
+          return { record: doiResult, via: 'doi', doiNotFound: false, doiHijacked: false };
+        }
+        return { record: doiResult, via: 'doi', doiNotFound: false, doiHijacked: true };
+      }
+
+      // 2. Search fallback
+      const searchQ = (ref.extractedTitle && ref.extractedTitle.length >= 12)
+        ? ref.extractedTitle
+        : ref.raw.replace(/https?:\/\/\S+/g, '').slice(0, 220);
+      const searchParams = [`search=${encodeURIComponent(searchQ)}`, 'per_page=3', ...params];
+      const searchUrl = `https://api.openalex.org/works?${searchParams.join('&')}`;
+      const sRes = await fetch(searchUrl, { signal });
+      if (sRes.status === 429) throw { code: 429, api: 'OpenAlex' };
+      if (!sRes.ok) throw { code: sRes.status, api: 'OpenAlex' };
+      const sData = await sRes.json();
+      const items = (sData.results || []).map(normalizeOpenAlexWork).filter(Boolean);
+
+      let best = null;
+      let bestSim = -1;
+      for (const item of items) {
+        const sim = computeTitleSimilarity(ref.extractedTitle, item.title);
+        if (sim > bestSim) {
+          bestSim = sim;
+          best = item;
+        }
+      }
+      return { record: best, via: 'search', doiNotFound, doiHijacked: false };
+    }
+
+    function evaluateVerification(ref, crOutcome, oaOutcome, crError, oaError) {
+      const discrepancies = [];
+      const candidates = [];
+      if (crOutcome?.record) candidates.push({ ...crOutcome, api: 'Crossref' });
+      if (oaOutcome?.record) candidates.push({ ...oaOutcome, api: 'OpenAlex' });
+
+      // Both failed with network/API errors
+      if (candidates.length === 0 && (crError || oaError)) {
+        return {
+          status: 'error',
+          titleSimilarity: 0,
+          authorMatch: false,
+          yearMatch: null,
+          doiStatus: ref.doi ? 'none' : 'none',
+          discrepancies: ['API request failed due to network or rate-limit error.'],
+          crossref: crOutcome?.record || null,
+          openalex: oaOutcome?.record || null,
+          bestRecord: null,
+          checkedAt: new Date().toLocaleTimeString(),
+        };
+      }
+
+      // Pick best candidate by title similarity
+      let best = null;
+      let bestSim = -1;
+      for (const cand of candidates) {
+        const sim = computeTitleSimilarity(ref.extractedTitle, cand.record.title);
+        if (sim > bestSim) {
+          bestSim = sim;
+          best = cand;
+        }
+      }
+
+      const doiNotFound = Boolean((crOutcome?.doiNotFound || oaOutcome?.doiNotFound) && ref.doi);
+      const doiHijacked = Boolean((crOutcome?.doiHijacked || oaOutcome?.doiHijacked) && ref.doi);
+
+      if (!best || (bestSim < 0.42 && !doiHijacked)) {
+        if (ref.doi && doiNotFound) {
+          discrepancies.push(`Pasted DOI (${ref.doi}) returned 404 Not Found.`);
+        }
+        discrepancies.push('No plausible matching publication found in Crossref or OpenAlex.');
+        return {
+          status: 'fake',
+          titleSimilarity: Math.max(0, bestSim),
+          authorMatch: false,
+          yearMatch: null,
+          doiStatus: ref.doi ? 'not_found' : 'none',
+          discrepancies,
+          crossref: crOutcome?.record || null,
+          openalex: oaOutcome?.record || null,
+          bestRecord: best?.record || null,
+          checkedAt: new Date().toLocaleTimeString(),
+        };
+      }
+
+      const rec = best.record;
+      const titleSim = computeTitleSimilarity(ref.extractedTitle, rec.title);
+
+      // Author check: primary surname present in official authors (exact or Lev <= 1)
+      const normAuthors = rec.authors.map(normalizeName);
+      const authorMatch = normAuthors.some(a =>
+        a === ref.normPrimary ||
+        a.includes(ref.normPrimary) ||
+        (ref.normPrimary.length >= 4 && levenshtein(a, ref.normPrimary) <= 1)
+      );
+
+      // Year check
+      let yearMatch = null;
+      if (ref.yearNum && rec.year) {
+        const diff = Math.abs(ref.yearNum - rec.year);
+        if (diff === 0) yearMatch = 'exact';
+        else if (diff === 1) yearMatch = 'near';
+        else yearMatch = 'mismatch';
+      }
+
+      // DOI check
+      let doiStatus = 'none';
+      if (ref.doi) {
+        if (doiHijacked) {
+          doiStatus = 'hijacked';
+          discrepancies.push(`DOI (${ref.doi}) resolves to a different paper: "${rec.title}".`);
+        } else if (doiNotFound) {
+          doiStatus = 'not_found';
+          discrepancies.push(`Pasted DOI (${ref.doi}) returned 404 Not Found, though the paper was found by title search.`);
+        } else {
+          doiStatus = 'valid';
+        }
+      }
+
+      if (!authorMatch) {
+        discrepancies.push(`Primary author "${ref.primarySurname}" not found in official authors (${rec.authors.slice(0, 3).join(', ') || 'none'}).`);
+      }
+      if (yearMatch === 'mismatch') {
+        discrepancies.push(`Publication year mismatch: reference says ${ref.yearNum}, official record says ${rec.year}.`);
+      }
+      if (titleSim < 0.72 && !doiHijacked) {
+        discrepancies.push(`Title similarity is moderate (${Math.round(titleSim * 100)}%).`);
+      }
+
+      // Final Classification
+      let status = 'fake';
+      if (
+        titleSim >= 0.72 &&
+        authorMatch &&
+        (yearMatch === 'exact' || yearMatch === 'near' || yearMatch === null) &&
+        doiStatus !== 'not_found' &&
+        doiStatus !== 'hijacked'
+      ) {
+        status = 'verified';
+      } else if (titleSim >= 0.50 || doiHijacked || (authorMatch && titleSim >= 0.42)) {
+        status = 'mismatch';
+      } else {
+        status = 'fake';
+      }
+
+      return {
+        status,
+        titleSimilarity: titleSim,
+        authorMatch,
+        yearMatch,
+        doiStatus,
+        discrepancies,
+        crossref: crOutcome?.record || null,
+        openalex: oaOutcome?.record || null,
+        bestRecord: rec,
+        checkedAt: new Date().toLocaleTimeString(),
+      };
+    }
+
+    async function verifySingleReference(ref, signal) {
+      const config = getApiConfig();
+      ref.verification.status = 'checking';
+      renderReferencePane();
+
+      let crOutcome = null;
+      let oaOutcome = null;
+      let crError = null;
+      let oaError = null;
+
+      const tasks = [];
+      if (config.source === 'both' || config.source === 'crossref') {
+        tasks.push(
+          queryCrossref(ref, config, signal)
+            .then(res => { crOutcome = res; })
+            .catch(err => {
+              if (err.name === 'AbortError') throw err;
+              crError = err;
+            })
+        );
+      }
+      if ((config.source === 'both' || config.source === 'openalex') && !appState.openAlexRateLimited) {
+        tasks.push(
+          queryOpenAlex(ref, config, signal)
+            .then(res => { oaOutcome = res; })
+            .catch(err => {
+              if (err.name === 'AbortError') throw err;
+              oaError = err;
+              if (err.code === 429) {
+                appState.openAlexRateLimited = true;
+                el.rateLimitBanner.classList.remove('hidden');
+              }
+            })
+        );
+      }
+
+      await Promise.all(tasks);
+      ref.verification = evaluateVerification(ref, crOutcome, oaOutcome, crError, oaError);
+      renderDashboardStats();
+      renderReferencePane();
+      renderIssuesPane();
+    }
+
+    async function verifyAllReferences() {
+      if (appState.isVerifying) return;
+      if (appState.references.length === 0) {
+        runAnalysis();
+        if (appState.references.length === 0) return;
+      }
+
+      appState.isVerifying = true;
+      appState.openAlexRateLimited = false;
+      appState.abortController = new AbortController();
+      const signal = appState.abortController.signal;
+
+      el.headerVerifyBtn.disabled = true;
+      el.verifyProgressBar.classList.remove('hidden');
+
+      const total = appState.references.length;
+      let completed = 0;
+
+      try {
+        for (const ref of appState.references) {
+          if (signal.aborted) break;
+          el.verifyProgressText.textContent = `Verifying reference ${completed + 1} of ${total} (${ref.primarySurname || 'Entry'})...`;
+          const pct = Math.round((completed / total) * 100);
+          el.verifyProgressPct.textContent = `${pct}%`;
+          el.verifyProgressFill.style.width = `${pct}%`;
+
+          await verifySingleReference(ref, signal);
+          completed++;
+
+          const newPct = Math.round((completed / total) * 100);
+          el.verifyProgressPct.textContent = `${newPct}%`;
+          el.verifyProgressFill.style.width = `${newPct}%`;
+
+          if (completed < total && !signal.aborted) {
+            await sleep(250);
+          }
+        }
+        if (!signal.aborted) {
+          showToast(`Verification complete for ${total} references.`, 'success');
+        } else {
+          showToast('Verification cancelled.', 'warning');
+        }
+      } catch (err) {
+        if (err.name === 'AbortError') {
+          showToast('Verification cancelled.', 'warning');
+        } else {
+          console.error(err);
+          showToast('An error occurred during verification.', 'error');
+        }
+      } finally {
+        appState.isVerifying = false;
+        appState.abortController = null;
+        el.headerVerifyBtn.disabled = false;
+        el.verifyProgressBar.classList.add('hidden');
+        renderDashboardStats();
+        renderReferencePane();
+        renderIssuesPane();
+      }
+    }
+
+    /**
+     * ============================================================================
+     * RENDERING FUNCTIONS
+     * ============================================================================
+     */
+
+    function runAnalysis() {
+      const manuscript = el.manuscriptInput.value;
+      const refRaw = el.referenceInput.value;
+
+      if (!manuscript.trim() && !refRaw.trim()) {
+        showToast('Please paste your manuscript text and reference list first.', 'warning');
+        return;
+      }
+
+      appState.manuscript = manuscript;
+      appState.references = parseReferenceList(refRaw);
+      appState.citations = parseManuscriptCitations(manuscript, el.narrativeToggle.checked);
+      appState.activeRefId = null;
+      appState.occIndexByRef = {};
+      appState.expandedDrawers.clear();
+
+      matchCitationsToReferences(appState.citations, appState.references);
+
+      // Collapse input panel to give workspace maximum room
+      el.inputSection.classList.add('hidden');
+      el.resultsSection.classList.remove('hidden');
+      el.toggleInputBtn.classList.remove('hidden');
+      el.toggleInputBtn.textContent = 'Edit Inputs';
+
+      renderDashboardStats();
+      renderManuscriptPane();
+      renderReferencePane();
+      renderIssuesPane();
+
+      showToast(`Linked ${appState.citations.length} citations across ${appState.references.length} references.`, 'success');
+    }
+
+    function renderDashboardStats() {
+      const totalCitations = appState.citations.length;
+      const matchedRefs = appState.references.filter(r => r.exactCount > 0 || r.fuzzyCount > 0).length;
+      const fuzzyCount = appState.citations.filter(c => c.status === 'fuzzy').length;
+      const missingCount = appState.citations.filter(c => c.status === 'missing').length;
+      const uncitedCount = appState.references.filter(r => r.exactCount === 0 && r.fuzzyCount === 0).length;
+
+      const verifiedCount = appState.references.filter(r => r.verification.status === 'verified').length;
+      const mismatchCount = appState.references.filter(r => r.verification.status === 'mismatch').length;
+      const fakeCount = appState.references.filter(r => r.verification.status === 'fake').length;
+
+      el.statTotalCitations.textContent = totalCitations;
+      el.statMatchedRefs.textContent = matchedRefs;
+      el.statMissingTypo.textContent = missingCount + fuzzyCount;
+      el.statUncited.textContent = uncitedCount;
+      el.statVerified.textContent = verifiedCount;
+      el.statMismatch.textContent = mismatchCount;
+      el.statFake.textContent = fakeCount;
+
+      const totalIssues = fuzzyCount + missingCount + uncitedCount + mismatchCount + fakeCount;
+      el.issuesCountBadge.textContent = totalIssues;
+    }
+
+    function renderManuscriptPane() {
+      const text = appState.manuscript;
+      const citations = appState.citations;
+      const refMap = new Map(appState.references.map(r => [r.id, r]));
+
+      let html = '';
+      let lastIndex = 0;
+
+      citations.forEach(cite => {
+        if (cite.start < lastIndex) return;
+        html += escapeHtml(text.slice(lastIndex, cite.start));
+
+        const rawEscaped = escapeHtml(text.slice(cite.start, cite.end));
+        if (cite.status === 'exact') {
+          const ref = refMap.get(cite.matchedRefId);
+          const style = `background-color:${ref.color.bg}; color:${ref.color.text}; border:1px solid ${ref.color.border};`;
+          html += `<span id="${cite.id}" class="cite-chip" data-cite-id="${cite.id}" data-ref-id="${ref.id}" style="${style}">${rawEscaped}</span>`;
+        } else if (cite.status === 'fuzzy') {
+          html += `<span id="${cite.id}" class="cite-chip cite-fuzzy" data-cite-id="${cite.id}" data-ref-id="${cite.matchedRefId}">${rawEscaped} ⚠</span>`;
+        } else {
+          html += `<span id="${cite.id}" class="cite-chip cite-missing" data-cite-id="${cite.id}">${rawEscaped} ✕</span>`;
+        }
+
+        lastIndex = cite.end;
+      });
+
+      html += escapeHtml(text.slice(lastIndex));
+      el.renderedManuscript.innerHTML = html || '<p class="text-slate-400 italic">No manuscript text provided.</p>';
+    }
+
+    function getStatusBadgeHtml(status) {
+      switch (status) {
+        case 'verified':
+          return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300">✓ Verified</span>`;
+        case 'mismatch':
+          return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">⚠ Mismatch</span>`;
+        case 'fake':
+          return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-100 text-rose-800 border border-rose-300">✕ Suspected Fake</span>`;
+        case 'checking':
+          return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">Checking...</span>`;
+        case 'error':
+          return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-300">Check Error</span>`;
+        default:
+          return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-500 border border-slate-200">Unverified</span>`;
+      }
+    }
+
+    function renderVerificationDrawer(ref) {
+      const v = ref.verification;
+      if (v.status === 'unverified') {
+        return `<div class="mt-2.5 pt-2.5 border-t border-slate-100 text-xs text-slate-500">Click <strong>Verify</strong> to check this reference against Crossref and OpenAlex.</div>`;
+      }
+      if (v.status === 'checking') {
+        return `<div class="mt-2.5 pt-2.5 border-t border-slate-100 text-xs text-indigo-600">Querying Crossref &amp; OpenAlex APIs...</div>`;
+      }
+
+      const simPct = Math.round((v.titleSimilarity || 0) * 100);
+      const authorLabel = v.authorMatch ? '<span class="text-emerald-700 font-semibold">Match</span>' : '<span class="text-rose-700 font-semibold">Mismatch</span>';
+      const yearLabel =
+        v.yearMatch === 'exact' ? '<span class="text-emerald-700 font-semibold">Exact</span>' :
+        v.yearMatch === 'near' ? '<span class="text-emerald-600 font-semibold">±1 yr</span>' :
+        v.yearMatch === 'mismatch' ? '<span class="text-amber-700 font-semibold">Mismatch</span>' :
+        '<span class="text-slate-400">N/A</span>';
+      const doiLabel =
+        v.doiStatus === 'valid' ? '<span class="text-emerald-700 font-semibold">Valid</span>' :
+        v.doiStatus === 'not_found' ? '<span class="text-rose-700 font-semibold">404 Not Found</span>' :
+        v.doiStatus === 'hijacked' ? '<span class="text-rose-700 font-semibold">Wrong Paper</span>' :
+        '<span class="text-slate-400">No DOI</span>';
+
+      const discrepanciesHtml = v.discrepancies.length
+        ? `<ul class="mt-2 space-y-1 text-[11px] text-rose-800 bg-rose-50/80 border border-rose-200 rounded-lg p-2.5 list-disc list-inside">
+            ${v.discrepancies.map(d => `<li>${escapeHtml(d)}</li>`).join('')}
+          </ul>`
+        : '';
+
+      const rec = v.bestRecord;
+      const officialHtml = rec
+        ? `<div class="mt-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] space-y-1">
+            <div class="font-semibold text-slate-700 flex items-center justify-between">
+              <span>Official Record (${escapeHtml(rec.source)})</span>
+              <div class="flex items-center gap-2">
+                ${rec.doi ? `<a href="https://doi.org/${encodeURIComponent(rec.doi)}" target="_blank" rel="noopener noreferrer" class="text-indigo-600 hover:underline font-medium">DOI ↗</a>` : ''}
+                ${v.openalex?.openAlexUrl ? `<a href="${escapeHtml(v.openalex.openAlexUrl)}" target="_blank" rel="noopener noreferrer" class="text-indigo-600 hover:underline font-medium">OpenAlex ↗</a>` : ''}
+              </div>
+            </div>
+            <div class="text-slate-800 font-medium">${escapeHtml(rec.title)}</div>
+            <div class="text-slate-500">
+              ${escapeHtml(rec.authors.slice(0, 5).join(', '))}${rec.authors.length > 5 ? ' et al.' : ''} (${rec.year || 'N/A'})${rec.journal ? ' — ' + escapeHtml(rec.journal) : ''}
+            </div>
+          </div>`
+        : '';
+
+      return `
+        <div class="mt-2.5 pt-2.5 border-t border-slate-100 space-y-2">
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+            <div class="bg-slate-50 rounded-lg p-2 border border-slate-100">
+              <span class="text-slate-400 block">Title Sim</span>
+              <span class="font-bold ${simPct >= 72 ? 'text-emerald-700' : simPct >= 45 ? 'text-amber-700' : 'text-rose-700'}">${simPct}%</span>
+            </div>
+            <div class="bg-slate-50 rounded-lg p-2 border border-slate-100">
+              <span class="text-slate-400 block">Author</span>
+              ${authorLabel}
+            </div>
+            <div class="bg-slate-50 rounded-lg p-2 border border-slate-100">
+              <span class="text-slate-400 block">Year</span>
+              ${yearLabel}
+            </div>
+            <div class="bg-slate-50 rounded-lg p-2 border border-slate-100">
+              <span class="text-slate-400 block">DOI</span>
+              ${doiLabel}
+            </div>
+          </div>
+          ${discrepanciesHtml}
+          ${officialHtml}
+        </div>
+      `;
+    }
+
+    function renderReferencePane() {
+      let refs = [...appState.references];
+
+      // Apply Filter
+      if (appState.currentFilter === 'cited') {
+        refs = refs.filter(r => r.exactCount + r.fuzzyCount > 0);
+      } else if (appState.currentFilter === 'uncited') {
+        refs = refs.filter(r => r.exactCount + r.fuzzyCount === 0);
+      } else if (['verified', 'mismatch', 'fake', 'unverified'].includes(appState.currentFilter)) {
+        refs = refs.filter(r => r.verification.status === appState.currentFilter);
+      }
+
+      // Apply Sort
+      const statusOrder = { fake: 0, mismatch: 1, error: 2, unverified: 3, checking: 4, verified: 5 };
+      if (appState.currentSort === 'most') {
+        refs.sort((a, b) => (b.exactCount + b.fuzzyCount) - (a.exactCount + a.fuzzyCount));
+      } else if (appState.currentSort === 'least') {
+        refs.sort((a, b) => (a.exactCount + a.fuzzyCount) - (b.exactCount + b.fuzzyCount));
+      } else if (appState.currentSort === 'status') {
+        refs.sort((a, b) => (statusOrder[a.verification.status] ?? 9) - (statusOrder[b.verification.status] ?? 9));
+      } else {
+        refs.sort((a, b) => a.originalIndex - b.originalIndex);
+      }
+
+      if (refs.length === 0) {
+        el.renderedReferences.innerHTML = `<div class="text-center py-10 text-xs text-slate-400">No references match the selected filter.</div>`;
+        return;
+      }
+
+      el.renderedReferences.innerHTML = refs.map(ref => {
+        const totalUses = ref.exactCount + ref.fuzzyCount;
+        const isUncited = totalUses === 0;
+        const isSelected = appState.activeRefId === ref.id;
+        const isExpanded = appState.expandedDrawers.has(ref.id);
+        const curOcc = appState.occIndexByRef[ref.id] || 0;
+
+        const usageBadge = isUncited
+          ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">0 uses — Uncited</span>`
+          : `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold" style="background-color:${ref.color.bg}; color:${ref.color.text}; border:1px solid ${ref.color.border};">${totalUses}×</span>`;
+
+        const navHtml = totalUses > 0
+          ? `<div class="inline-flex items-center gap-0.5 bg-slate-100 rounded-lg px-1.5 py-0.5 text-[11px] font-medium text-slate-700 border border-slate-200">
+              <button type="button" data-action="prev-occ" data-ref-id="${ref.id}" class="p-0.5 hover:bg-slate-200 rounded" title="Previous occurrence">‹</button>
+              <span class="px-1">${curOcc + 1}/${totalUses}</span>
+              <button type="button" data-action="next-occ" data-ref-id="${ref.id}" class="p-0.5 hover:bg-slate-200 rounded" title="Next occurrence">›</button>
+            </div>`
+          : '';
+
+        const leftBarColor = isUncited ? '#cbd5e1' : ref.color.dot;
+        const verifyBtnLabel = ref.verification.status === 'unverified' ? 'Verify' : 'Re-check';
+
+        return `
+          <div
+            id="${ref.id}"
+            data-ref-card="${ref.id}"
+            class="ref-card relative rounded-xl border ${isSelected ? 'border-indigo-500 ring-2 ring-indigo-200 bg-indigo-50/20' : 'border-slate-200 bg-white hover:border-slate-300'} p-3.5 pl-4 transition"
+          >
+            <div class="absolute left-0 top-2.5 bottom-2.5 w-1 rounded-r-full" style="background-color:${leftBarColor};"></div>
+
+            <!-- Top Meta Row -->
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-[11px] font-bold text-slate-400">#${ref.originalIndex + 1}</span>
+                ${usageBadge}
+                ${navHtml}
+                ${getStatusBadgeHtml(ref.verification.status)}
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button type="button" data-action="verify-one" data-ref-id="${ref.id}" class="px-2 py-0.5 text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-md transition">
+                  ${verifyBtnLabel}
+                </button>
+                <button type="button" data-action="toggle-drawer" data-ref-id="${ref.id}" class="px-2 py-0.5 text-[11px] font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-md transition">
+                  ${isExpanded ? 'Hide Details' : 'Details'}
+                </button>
+              </div>
+            </div>
+
+            <!-- Full Reference Text -->
+            <p class="text-xs sm:text-[13px] text-slate-700 leading-relaxed cursor-pointer" data-action="select-ref" data-ref-id="${ref.id}">
+              ${escapeHtml(ref.raw)}
+            </p>
+
+            <!-- Expandable Verification Drawer -->
+            ${isExpanded ? renderVerificationDrawer(ref) : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderIssuesPane() {
+      const fakes = appState.references.filter(r => r.verification.status === 'fake');
+      const mismatches = appState.references.filter(r => r.verification.status === 'mismatch');
+      const missingCites = appState.citations.filter(c => c.status === 'missing');
+      const fuzzyCites = appState.citations.filter(c => c.status === 'fuzzy');
+      const uncitedRefs = appState.references.filter(r => r.exactCount === 0 && r.fuzzyCount === 0);
+
+      const totalIssues = fakes.length + mismatches.length + missingCites.length + fuzzyCites.length + uncitedRefs.length;
+
+      if (totalIssues === 0) {
+        el.issuesContent.innerHTML = `
+          <div class="text-center py-12 bg-emerald-50/60 rounded-2xl border border-emerald-200">
+            <h4 class="text-sm font-bold text-emerald-900">No Issues Detected</h4>
+            <p class="text-xs text-emerald-700 mt-1">All in-text citations are matched and no authenticity issues have been flagged.</p>
+          </div>
+        `;
+        return;
+      }
+
+      el.issuesContent.innerHTML = `
+        <!-- 1. Suspected Fake / Unverifiable -->
+        <div>
+          <h4 class="text-sm font-bold text-rose-800 flex items-center gap-2 mb-2.5">
+            <span class="w-2.5 h-2.5 rounded-full bg-rose-600"></span>
+            1. Suspected Fake / Unverifiable References (${fakes.length})
+          </h4>
+          ${fakes.length === 0 ? '<p class="text-xs text-slate-400 italic">None flagged.</p>' : `
+            <div class="space-y-2">
+              ${fakes.map(r => `
+                <div class="p-3 rounded-xl bg-rose-50/80 border border-rose-200 text-xs space-y-1">
+                  <div class="font-semibold text-rose-900">[#${r.originalIndex + 1}] ${escapeHtml(r.raw)}</div>
+                  <div class="text-rose-700">${escapeHtml(r.verification.discrepancies.join(' '))}</div>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+
+        <!-- 2. Metadata Mismatches & Broken/Hijacked DOIs -->
+        <div>
+          <h4 class="text-sm font-bold text-amber-800 flex items-center gap-2 mb-2.5">
+            <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+            2. Metadata Mismatches &amp; Broken/Hijacked DOIs (${mismatches.length})
+          </h4>
+          ${mismatches.length === 0 ? '<p class="text-xs text-slate-400 italic">None flagged.</p>' : `
+            <div class="space-y-2">
+              ${mismatches.map(r => `
+                <div class="p-3 rounded-xl bg-amber-50/80 border border-amber-200 text-xs space-y-1">
+                  <div class="font-semibold text-amber-950">[#${r.originalIndex + 1}] ${escapeHtml(r.raw)}</div>
+                  <div class="text-amber-800">${escapeHtml(r.verification.discrepancies.join(' '))}</div>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+
+        <!-- 3. Missing References & Possible In-Text Typos -->
+        <div>
+          <h4 class="text-sm font-bold text-indigo-800 flex items-center gap-2 mb-2.5">
+            <span class="w-2.5 h-2.5 rounded-full bg-indigo-500"></span>
+            3. Missing References &amp; Possible In-Text Typos (${missingCites.length + fuzzyCites.length})
+          </h4>
+          ${missingCites.length + fuzzyCites.length === 0 ? '<p class="text-xs text-slate-400 italic">None found.</p>' : `
+            <div class="space-y-2">
+              ${missingCites.map(c => `
+                <div class="p-3 rounded-xl bg-rose-50/60 border border-rose-200 text-xs">
+                  <span class="font-bold text-rose-900">"${escapeHtml(c.raw)}"</span>
+                  <span class="text-rose-700 ml-1">— Missing from reference list.</span>
+                </div>
+              `).join('')}
+              ${fuzzyCites.map(c => `
+                <div class="p-3 rounded-xl bg-amber-50/60 border border-amber-200 text-xs">
+                  <span class="font-bold text-amber-900">"${escapeHtml(c.raw)}"</span>
+                  <span class="text-amber-800 ml-1">— ${escapeHtml(c.fuzzyReason)}</span>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+
+        <!-- 4. Uncited Bibliography Entries -->
+        <div>
+          <h4 class="text-sm font-bold text-slate-700 flex items-center gap-2 mb-2.5">
+            <span class="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
+            4. Uncited Bibliography Entries (${uncitedRefs.length})
+          </h4>
+          ${uncitedRefs.length === 0 ? '<p class="text-xs text-slate-400 italic">None found.</p>' : `
+            <div class="space-y-2">
+              ${uncitedRefs.map(r => `
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
+                  <span class="font-semibold text-slate-500 mr-1">[#${r.originalIndex + 1}]</span>
+                  ${escapeHtml(r.raw)}
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    /**
+     * ============================================================================
+     * INTERACTIVE LINKING, OCCURRENCE JUMPING & TOOLTIPS
+     * ============================================================================
+     */
+
+    function jumpToRefOccurrence(refId, targetIndex) {
+      const ref = appState.references.find(r => r.id === refId);
+      if (!ref || ref.occurrences.length === 0) {
+        showToast('This reference is not cited in the manuscript.', 'info');
+        return;
+      }
+
+      document.querySelectorAll('.cite-active-ring').forEach(n => n.classList.remove('cite-active-ring'));
+      appState.activeRefId = refId;
+      el.clearSelectionBtn.classList.remove('hidden');
+
+      const total = ref.occurrences.length;
+      const idx = ((targetIndex % total) + total) % total;
+      appState.occIndexByRef[refId] = idx;
+
+      ref.occurrences.forEach(cid => {
+        const node = document.getElementById(cid);
+        if (node) node.classList.add('cite-active-ring');
+      });
+
+      const activeNode = document.getElementById(ref.occurrences[idx]);
+      if (activeNode) {
+        activeNode.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        activeNode.classList.remove('pulse-highlight');
+        void activeNode.offsetWidth;
+        activeNode.classList.add('pulse-highlight');
+      }
+
+      renderReferencePane();
+    }
+
+    // Manuscript click -> scroll to & pulse reference card
+    el.renderedManuscript.addEventListener('click', (e) => {
+      const chip = e.target.closest('.cite-chip');
+      if (!chip) return;
+      const refId = chip.dataset.refId;
+      if (!refId) {
+        showToast('No matching reference found in the bibliography.', 'warning');
+        return;
+      }
+
+      let refCard = document.getElementById(refId);
+      if (!refCard) {
+        appState.currentFilter = 'all';
+        updateFilterPillUI('all');
+        renderReferencePane();
+        refCard = document.getElementById(refId);
+      }
+
+      if (refCard) {
+        refCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        refCard.classList.remove('pulse-highlight');
+        void refCard.offsetWidth;
+        refCard.classList.add('pulse-highlight');
+      }
+    });
+
+    // Reference pane delegated click events
+    el.renderedReferences.addEventListener('click', (e) => {
+      const actionEl = e.target.closest('[data-action]');
+      if (!actionEl) return;
+      const action = actionEl.dataset.action;
+      const refId = actionEl.dataset.refId;
+      const ref = appState.references.find(r => r.id === refId);
+      if (!ref) return;
+
+      if (action === 'select-ref') {
+        jumpToRefOccurrence(refId, appState.occIndexByRef[refId] || 0);
+      } else if (action === 'prev-occ') {
+        jumpToRefOccurrence(refId, (appState.occIndexByRef[refId] || 0) - 1);
+      } else if (action === 'next-occ') {
+        jumpToRefOccurrence(refId, (appState.occIndexByRef[refId] || 0) + 1);
+      } else if (action === 'toggle-drawer') {
+        if (appState.expandedDrawers.has(refId)) appState.expandedDrawers.delete(refId);
+        else appState.expandedDrawers.add(refId);
+        renderReferencePane();
+      } else if (action === 'verify-one') {
+        appState.expandedDrawers.add(refId);
+        verifySingleReference(ref, new AbortController().signal);
+      }
+    });
+
+    el.clearSelectionBtn.addEventListener('click', () => {
+      document.querySelectorAll('.cite-active-ring').forEach(n => n.classList.remove('cite-active-ring'));
+      appState.activeRefId = null;
+      el.clearSelectionBtn.classList.add('hidden');
+      renderReferencePane();
+    });
+
+    // Hover Tooltips on Manuscript Citations
+    el.renderedManuscript.addEventListener('mousemove', (e) => {
+      const chip = e.target.closest('.cite-chip');
+      if (!chip) {
+        el.tooltip.classList.remove('visible');
+        return;
+      }
+      const cite = appState.citations.find(c => c.id === chip.dataset.citeId);
+      if (!cite) return;
+
+      let content = '';
+      if (cite.status === 'exact') {
+        const ref = appState.references.find(r => r.id === cite.matchedRefId);
+        const vStatus = ref.verification.status.toUpperCase();
+        content = `<div class="font-semibold text-emerald-300 mb-1">Matched (${ref.exactCount + ref.fuzzyCount}×) · ${vStatus}</div><div>${escapeHtml(ref.raw)}</div>`;
+      } else if (cite.status === 'fuzzy') {
+        const ref = appState.references.find(r => r.id === cite.matchedRefId);
+        content = `<div class="font-semibold text-amber-300 mb-1">⚠ ${escapeHtml(cite.fuzzyReason)}</div><div class="text-slate-300">${escapeHtml(ref.raw)}</div>`;
+      } else {
+        content = `<div class="font-semibold text-rose-300 mb-1">✕ Missing Reference</div><div>"${escapeHtml(cite.raw)}" is not in your reference list.</div>`;
+      }
+
+      el.tooltip.innerHTML = content;
+      let left = e.clientX + 14;
+      let top = e.clientY + 14;
+      if (left + 380 > window.innerWidth) left = e.clientX - 380 - 14;
+      if (top + 130 > window.innerHeight) top = e.clientY - 130;
+      el.tooltip.style.left = `${Math.max(8, left)}px`;
+      el.tooltip.style.top = `${Math.max(8, top)}px`;
+      el.tooltip.classList.add('visible');
+    });
+
+    el.renderedManuscript.addEventListener('mouseleave', () => el.tooltip.classList.remove('visible'));
+
+    /**
+     * ============================================================================
+     * EXPORT CSV & TXT AUDIT REPORTS
+     * ============================================================================
+     */
+    function downloadFile(filename, content, mimeType) {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    el.exportCsvBtn.addEventListener('click', () => {
+      const rows = [['Type', 'Ref/Citation', 'Uses', 'Authenticity Verdict', 'Matched DOI', 'Discrepancy Notes']];
+      appState.references.forEach(r => {
+        rows.push([
+          'Reference',
+          r.raw,
+          r.exactCount + r.fuzzyCount,
+          r.verification.status.toUpperCase(),
+          r.verification.bestRecord?.doi || r.doi || '',
+          r.verification.discrepancies.join(' | '),
+        ]);
+      });
+      appState.citations.filter(c => c.status !== 'exact').forEach(c => {
+        rows.push([
+          c.status === 'missing' ? 'Missing Citation' : 'Possible Typo',
+          c.raw,
+          1,
+          'N/A',
+          '',
+          c.status === 'missing' ? 'Not found in reference list' : c.fuzzyReason,
+        ]);
+      });
+
+      const csv = rows.map(r => r.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
+      downloadFile('citation-authenticity-audit.csv', csv, 'text/csv;charset=utf-8;');
+      showToast('Exported CSV audit report.', 'success');
+    });
+
+    el.exportTxtBtn.addEventListener('click', () => {
+      let txt = `CITATION & AUTHENTICITY AUDIT REPORT\n`;
+      txt += `Conceptualized by Debnath Sarkar\n`;
+      txt += `============================================================\n`;
+      txt += `Total In-Text Citations: ${appState.citations.length}\n`;
+      txt += `Total References Listed: ${appState.references.length}\n`;
+      txt += `Verified Authentic:      ${appState.references.filter(r => r.verification.status === 'verified').length}\n`;
+      txt += `Partial / Mismatch:      ${appState.references.filter(r => r.verification.status === 'mismatch').length}\n`;
+      txt += `Suspected Fake:          ${appState.references.filter(r => r.verification.status === 'fake').length}\n\n`;
+
+      txt += `REFERENCE-BY-REFERENCE BREAKDOWN\n`;
+      txt += `------------------------------------------------------------\n`;
+      appState.references.forEach(r => {
+        txt += `[#${r.originalIndex + 1}] Uses: ${r.exactCount + r.fuzzyCount} | Verdict: ${r.verification.status.toUpperCase()}\n`;
+        txt += `  Text: ${r.raw}\n`;
+        if (r.verification.bestRecord?.doi) txt += `  Official DOI: https://doi.org/${r.verification.bestRecord.doi}\n`;
+        if (r.verification.discrepancies.length) txt += `  Notes: ${r.verification.discrepancies.join(' ; ')}\n`;
+        txt += `\n`;
+      });
+
+      const badCites = appState.citations.filter(c => c.status !== 'exact');
+      txt += `IN-TEXT CITATION ISSUES (${badCites.length})\n`;
+      txt += `------------------------------------------------------------\n`;
+      txt += badCites.length
+        ? badCites.map(c => `- [${c.status.toUpperCase()}] ${c.raw}${c.fuzzyReason ? ' -> ' + c.fuzzyReason : ''}`).join('\n')
+        : 'None';
+
+      downloadFile('citation-authenticity-audit.txt', txt, 'text/plain;charset=utf-8;');
+      showToast('Exported TXT audit report.', 'success');
+    });
+
+    /**
+     * ============================================================================
+     * SETTINGS, SAMPLE DATA & EVENT WIRING
+     * ============================================================================
+     */
+
+    // Load saved API settings from localStorage
+    function initApiSettings() {
+      el.apiEmailInput.value = localStorage.getItem(STORAGE_KEYS.email) || '';
+      el.openAlexKeyInput.value = localStorage.getItem(STORAGE_KEYS.openAlexKey) || '';
+      el.apiSourceSelect.value = localStorage.getItem(STORAGE_KEYS.source) || 'both';
+    }
+    initApiSettings();
+
+    el.apiEmailInput.addEventListener('change', () => localStorage.setItem(STORAGE_KEYS.email, el.apiEmailInput.value.trim()));
+    el.openAlexKeyInput.addEventListener('change', () => localStorage.setItem(STORAGE_KEYS.openAlexKey, el.openAlexKeyInput.value.trim()));
+    el.apiSourceSelect.addEventListener('change', () => localStorage.setItem(STORAGE_KEYS.source, el.apiSourceSelect.value));
+
+    el.toggleApiSettingsBtn.addEventListener('click', () => el.apiSettingsPanel.classList.toggle('hidden'));
+    el.dismissRateLimitBtn.addEventListener('click', () => el.rateLimitBanner.classList.add('hidden'));
+
+    el.toggleInputBtn.addEventListener('click', () => {
+      const isHidden = el.inputSection.classList.toggle('hidden');
+      el.toggleInputBtn.textContent = isHidden ? 'Edit Inputs' : 'Hide Inputs';
+      if (!isHidden) el.inputSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+
+    function updateInputCounts() {
+      const words = el.manuscriptInput.value.trim() ? el.manuscriptInput.value.trim().split(/\s+/).length : 0;
+      const lines = el.referenceInput.value.split(/\n+/).filter(l => l.trim().length > 5).length;
+      el.manuscriptWordCount.textContent = `${words} words`;
+      el.refLineCount.textContent = `${lines} entries`;
+    }
+
+    el.manuscriptInput.addEventListener('input', updateInputCounts);
+    el.referenceInput.addEventListener('input', updateInputCounts);
+
+    el.headerAnalyzeBtn.addEventListener('click', runAnalysis);
+    el.analyzeBtn.addEventListener('click', runAnalysis);
+    el.headerVerifyBtn.addEventListener('click', verifyAllReferences);
+    el.analyzeAndVerifyBtn.addEventListener('click', () => {
+      runAnalysis();
+      verifyAllReferences();
+    });
+
+    el.cancelVerifyBtn.addEventListener('click', () => {
+      if (appState.abortController) appState.abortController.abort();
+    });
+
+    el.clearBtn.addEventListener('click', () => {
+      el.manuscriptInput.value = '';
+      el.referenceInput.value = '';
+      updateInputCounts();
+      el.resultsSection.classList.add('hidden');
+      el.toggleInputBtn.classList.add('hidden');
+      showToast('Cleared all inputs.', 'info');
+    });
+
+    function updateFilterPillUI(filter) {
+      document.querySelectorAll('.filter-pill').forEach(btn => {
+        if (btn.dataset.filter === filter) {
+          btn.className = 'filter-pill px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-800 text-white transition';
+        } else {
+          btn.className = 'filter-pill px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 transition';
+        }
+      });
+    }
+
+    el.refFilterPills.addEventListener('click', (e) => {
+      const btn = e.target.closest('.filter-pill');
+      if (!btn) return;
+      appState.currentFilter = btn.dataset.filter;
+      updateFilterPillUI(appState.currentFilter);
+      renderReferencePane();
+    });
+
+    el.refSortSelect.addEventListener('change', (e) => {
+      appState.currentSort = e.target.value;
+      renderReferencePane();
+    });
+
+    el.tabLinkedBtn.addEventListener('click', () => {
+      el.linkedViewPane.classList.remove('hidden');
+      el.issuesViewPane.classList.add('hidden');
+      el.tabLinkedBtn.className = 'px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl bg-indigo-600 text-white shadow-sm transition';
+      el.tabIssuesBtn.className = 'px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 transition flex items-center gap-2';
+    });
+
+    el.tabIssuesBtn.addEventListener('click', () => {
+      el.linkedViewPane.classList.add('hidden');
+      el.issuesViewPane.classList.remove('hidden');
+      el.tabIssuesBtn.className = 'px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl bg-indigo-600 text-white shadow-sm transition flex items-center gap-2';
+      el.tabLinkedBtn.className = 'px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 transition';
+    });
+
+    // Load Realistic Sample Data (4 Real, 1 Mismatch, 1 Fake, 1 Uncited Real)
+    function loadSampleData() {
+      el.manuscriptInput.value = `Soil organic carbon sequestration is widely recognized as a viable strategy for mitigating global climate change while enhancing food security (Lal, 2004). Over the past decade, conceptual models of soil organic matter persistence have shifted away from intrinsic chemical recalcitrance toward ecosystem-level controls (Lal, 2004; Schmidt et al., 2011).
+
+In particular, Lehmann and Kleber (2015) proposed the soil continuum model, arguing that organic matter exists as a continuum of progressively decomposing organic compounds. Complementary work on the Microbial Efficiency-Matrix Stabilization framework demonstrated that labile plant inputs play a disproportionate role in forming stable mineral-associated organic matter (Cotrufo et al., 2013). Furthermore, Schmidt et al. (2011) highlighted that physical protection and microbial accessibility govern long-term carbon turnover.
+
+Policy analyses of climate-smart soils emphasize scalable management practices across agricultural landscapes (Paustian et al., 2019). However, a recent controversial study claimed that quantum bio-mineralization pathways dominate humic polymer formation in permafrost (Vance & Kaling, 2023). Earlier critiques also noted methodological inconsistencies in fractionation protocols (Lehman & Kleber, 2015), while regional South Asian datasets remain under-sampled (Chakraborty & Sen, 2022).`;
+
+      el.referenceInput.value = `Lal, R. (2004). Soil carbon sequestration impacts on global climate change and food security. Science, 304(5677), 1623-1627. https://doi.org/10.1126/science.1097396
+Lehmann, J., & Kleber, M. (2015). The contentious nature of soil organic matter. Nature, 528(7580), 60-68. https://doi.org/10.1038/nature16069
+Cotrufo, M. F., Wallenstein, M. D., Boot, C. M., Denef, K., & Paul, E. (2013). The Microbial Efficiency-Matrix Stabilization (MEMS) framework integrates plant litter decomposition with soil organic matter stabilization: do labile plant inputs form stable soil organic matter? Global Change Biology, 19(4), 988-995. https://doi.org/10.1111/gcb.12113
+Schmidt, M. W. I., Torn, M. S., Abiven, S., Dittmar, T., Guggenberger, G., Janssens, I. A., Kleber, M., Kögel-Knabner, I., Lehmann, J., Manning, D. A. C., Nannipieri, P., Rasse, D. P., Weiner, S., & Trumbore, S. E. (2011). Persistence of soil organic matter as an ecosystem property. Nature, 478(7367), 49-56. https://doi.org/10.1038/nature10386
+Paustian, K., Lehmann, J., Ogle, S., Reay, D., Robertson, G. P., & Smith, P. (2019). Climate-smart soils. Nature, 532(7597), 49-57. https://doi.org/10.1038/nature17174
+Vance, E. R., & Kaling, M. (2023). Quantum bio-mineralization pathways in permafrost humic polymers. Global Biogeochemical Dynamics, 41(8), 210-228. https://doi.org/10.1038/s41586-023-99999-x
+Six, J., Conant, R. T., Paul, E. A., & Paustian, K. (2002). Stabilization mechanisms of soil organic matter: Implications for C-saturation of soils. Plant and Soil, 241(2), 155-176. https://doi.org/10.1023/A:1016125726789`;
+
+      updateInputCounts();
+      el.inputSection.classList.remove('hidden');
+      showToast('Sample data loaded (4 real, 1 year mismatch, 1 fake, 1 uncited).', 'info');
+    }
+
+    el.headerLoadSampleBtn.addEventListener('click', loadSampleData);
+  </script>
+
+  <script>
+    // Maintains one visible author attribution during ordinary DOM changes.
+    // This is not DRM: changing the editable HTML source can still remove it.
+    (() => {
+      const credit = 'Conceptualized by Debnath Sarkar';
+      const mark = document.getElementById('authorWatermark');
+      if (!mark) return;
+      const restore = () => {
+        if (!mark.isConnected) document.body.appendChild(mark);
+        if (mark.id !== 'authorWatermark') mark.id = 'authorWatermark';
+        if (mark.textContent !== credit) mark.textContent = credit;
+        if (mark.hasAttribute('hidden')) mark.removeAttribute('hidden');
+        if (mark.hasAttribute('style')) mark.removeAttribute('style');
+      };
+      const guard = new MutationObserver(restore);
+      guard.observe(document.body, { childList: true });
+      guard.observe(mark, { childList: true, characterData: true, subtree: true, attributes: true });
+      restore();
+    })();
+  </script>
+</body>
+</html>
