@@ -780,6 +780,7 @@
           </button>
         </div>
       </div>
+      <p class="text-xs text-slate-500 px-4 pb-3">Verification sends reference metadata (DOIs, titles or reference text, and optional lookup settings) to the selected bibliographic services. A match confirms indexed metadata, not scientific validity; absence is not proof of fabrication.</p>
     </section>
 
     <!-- Results Workspace (Hidden until analysis runs) -->
@@ -804,7 +805,7 @@
           <p id="statUncited" class="text-xl font-bold text-slate-700 mt-0.5">0</p>
         </div>
         <div class="bg-emerald-50/70 rounded-xl border border-emerald-200 p-3 shadow-sm">
-          <p class="text-[11px] font-semibold text-emerald-800 truncate">Verified Authentic</p>
+          <p class="text-[11px] font-semibold text-emerald-800 truncate">Metadata Matched</p>
           <p id="statVerified" class="text-xl font-bold text-emerald-700 mt-0.5">0</p>
         </div>
         <div class="bg-amber-50/70 rounded-xl border border-amber-200 p-3 shadow-sm">
@@ -812,7 +813,7 @@
           <p id="statMismatch" class="text-xl font-bold text-amber-600 mt-0.5">0</p>
         </div>
         <div class="bg-rose-50/70 rounded-xl border border-rose-300 p-3 shadow-sm col-span-2 sm:col-span-1">
-          <p class="text-[11px] font-semibold text-rose-800 truncate">Suspected Fake</p>
+          <p class="text-[11px] font-semibold text-rose-800 truncate">Needs Review</p>
           <p id="statFake" class="text-xl font-bold text-rose-700 mt-0.5">0</p>
         </div>
       </div>
@@ -881,7 +882,7 @@
               <button data-filter="uncited" class="filter-pill px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 transition">Uncited</button>
               <button data-filter="verified" class="filter-pill px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white text-emerald-700 border border-emerald-200 hover:bg-emerald-50 transition">Verified</button>
               <button data-filter="mismatch" class="filter-pill px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white text-amber-700 border border-amber-200 hover:bg-amber-50 transition">Mismatch</button>
-              <button data-filter="fake" class="filter-pill px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white text-rose-700 border border-rose-200 hover:bg-rose-50 transition">Suspected Fake</button>
+              <button data-filter="review" class="filter-pill px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white text-rose-700 border border-rose-200 hover:bg-rose-50 transition">Needs Review</button>
               <button data-filter="unverified" class="filter-pill px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white text-slate-500 border border-slate-200 hover:bg-slate-100 transition">Unverified</button>
             </div>
           </div>
@@ -897,7 +898,7 @@
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div>
             <h3 class="text-base font-semibold text-slate-900">Issues &amp; Authenticity Audit Report</h3>
-            <p class="text-xs text-slate-500 mt-0.5">Consolidated view of suspected fake references, metadata mismatches, missing citations, typos, and uncited entries.</p>
+            <p class="text-xs text-slate-500 mt-0.5">Consolidated view of references needing manual review, metadata mismatches, missing citations, typos, and uncited entries.</p>
           </div>
           <div class="flex items-center gap-2">
             <button id="exportCsvBtn" type="button" class="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition flex items-center gap-1.5">
@@ -1262,12 +1263,13 @@
           fuzzyCount: 0,
           occurrences: [],
           verification: {
-            status: 'unverified', // 'unverified' | 'checking' | 'verified' | 'mismatch' | 'fake' | 'error'
+            status: 'unverified', // 'unverified' | 'checking' | 'verified' | 'mismatch' | 'review' | 'error'
             titleSimilarity: 0,
             authorMatch: false,
             yearMatch: null,      // 'exact' | 'near' | 'mismatch' | null
-            doiStatus: 'none',    // 'valid' | 'not_found' | 'hijacked' | 'none'
+            doiStatus: 'none',    // 'valid' | 'not_found' | 'hijacked' | 'unconfirmed' | 'none'
             discrepancies: [],
+            lookupNotes: [],
             crossref: null,
             openalex: null,
             bestRecord: null,
@@ -1545,6 +1547,7 @@
       const mailtoParam = config.email ? `mailto=${encodeURIComponent(config.email)}` : '';
       let doiResult = null;
       let doiNotFound = false;
+      let doiLookupError = null;
 
       // 1. Direct DOI lookup if DOI present
       if (ref.doi) {
@@ -1557,6 +1560,8 @@
           doiNotFound = true;
         } else if (res.status === 429) {
           throw { code: 429, api: 'Crossref' };
+        } else {
+          doiLookupError = res.status;
         }
       }
 
@@ -1589,7 +1594,7 @@
           best = item;
         }
       }
-      return { record: best, via: 'search', doiNotFound, doiHijacked: false };
+      return { record: best, via: 'search', doiNotFound, doiLookupError, doiHijacked: false };
     }
 
     async function queryOpenAlex(ref, config, signal) {
@@ -1600,6 +1605,7 @@
 
       let doiResult = null;
       let doiNotFound = false;
+      let doiLookupError = null;
 
       // 1. Direct DOI singleton lookup (free on OpenAlex)
       if (ref.doi) {
@@ -1612,6 +1618,8 @@
           doiNotFound = true;
         } else if (res.status === 429) {
           throw { code: 429, api: 'OpenAlex' };
+        } else {
+          doiLookupError = res.status;
         }
       }
 
@@ -1644,131 +1652,94 @@
           best = item;
         }
       }
-      return { record: best, via: 'search', doiNotFound, doiHijacked: false };
+      return { record: best, via: 'search', doiNotFound, doiLookupError, doiHijacked: false };
     }
 
     function evaluateVerification(ref, crOutcome, oaOutcome, crError, oaError) {
       const discrepancies = [];
+      const lookupNotes = [];
+      const requestedDoi = cleanDoi(ref.doi).toLowerCase();
+      const providers = [
+        { api: 'Crossref', outcome: crOutcome, error: crError },
+        { api: 'OpenAlex', outcome: oaOutcome, error: oaError },
+      ];
       const candidates = [];
-      if (crOutcome?.record) candidates.push({ ...crOutcome, api: 'Crossref' });
-      if (oaOutcome?.record) candidates.push({ ...oaOutcome, api: 'OpenAlex' });
-
-      // Both failed with network/API errors
-      if (candidates.length === 0 && (crError || oaError)) {
-        return {
-          status: 'error',
-          titleSimilarity: 0,
-          authorMatch: false,
-          yearMatch: null,
-          doiStatus: ref.doi ? 'none' : 'none',
-          discrepancies: ['API request failed due to network or rate-limit error.'],
-          crossref: crOutcome?.record || null,
-          openalex: oaOutcome?.record || null,
-          bestRecord: null,
-          checkedAt: new Date().toLocaleTimeString(),
-        };
+      for (const { api, outcome, error } of providers) {
+        if (error) lookupNotes.push(`${api}: lookup unavailable${error.code ? ' (HTTP ' + error.code + ')' : ''}.`);
+        if (!outcome) continue; // disabled or unavailable, not evidence of absence
+        if (outcome.doiNotFound) lookupNotes.push(`${api}: DOI not found in this index (404).`);
+        if (outcome.doiLookupError) lookupNotes.push(`${api}: direct DOI lookup unavailable (HTTP ${outcome.doiLookupError}).`);
+        if (outcome.record) {
+          const doi = cleanDoi(outcome.record.doi).toLowerCase();
+          const sameDoi = Boolean(requestedDoi && doi === requestedDoi);
+          candidates.push({ ...outcome, api, sameDoi, similarity: computeTitleSimilarity(ref.extractedTitle, outcome.record.title) });
+          lookupNotes.push(`${api}: ${sameDoi ? 'matching DOI record' : 'candidate record found'} via ${outcome.via === 'doi' ? 'DOI lookup' : 'bibliographic search'}.`);
+        } else lookupNotes.push(`${api}: no candidate returned by the search.`);
       }
 
-      // Pick best candidate by title similarity
-      let best = null;
-      let bestSim = -1;
-      for (const cand of candidates) {
-        const sim = computeTitleSimilarity(ref.extractedTitle, cand.record.title);
-        if (sim > bestSim) {
-          bestSim = sim;
-          best = cand;
-        }
-      }
-
-      const doiNotFound = Boolean((crOutcome?.doiNotFound || oaOutcome?.doiNotFound) && ref.doi);
-      const doiHijacked = Boolean((crOutcome?.doiHijacked || oaOutcome?.doiHijacked) && ref.doi);
-
-      if (!best || (bestSim < 0.42 && !doiHijacked)) {
-        if (ref.doi && doiNotFound) {
-          discrepancies.push(`Pasted DOI (${ref.doi}) returned 404 Not Found.`);
-        }
-        discrepancies.push('No plausible matching publication found in Crossref or OpenAlex.');
-        return {
-          status: 'fake',
-          titleSimilarity: Math.max(0, bestSim),
-          authorMatch: false,
-          yearMatch: null,
-          doiStatus: ref.doi ? 'not_found' : 'none',
-          discrepancies,
-          crossref: crOutcome?.record || null,
-          openalex: oaOutcome?.record || null,
-          bestRecord: best?.record || null,
-          checkedAt: new Date().toLocaleTimeString(),
-        };
-      }
-
-      const rec = best.record;
-      const titleSim = computeTitleSimilarity(ref.extractedTitle, rec.title);
-
-      // Author check: primary surname present in official authors (exact or Lev <= 1)
-      const normAuthors = rec.authors.map(normalizeName);
-      const authorMatch = normAuthors.some(a =>
-        a === ref.normPrimary ||
-        a.includes(ref.normPrimary) ||
-        (ref.normPrimary.length >= 4 && levenshtein(a, ref.normPrimary) <= 1)
-      );
-
-      // Year check
+      // Prefer the exact DOI over a title-only candidate. A 404 from a different
+      // index cannot invalidate a record carrying the supplied DOI.
+      const exact = candidates.filter(c => c.sameDoi);
+      const direct = candidates.filter(c => c.via === 'doi');
+      const ranked = (exact.length ? exact : direct.length ? direct : candidates)
+        .slice().sort((a, b) => b.similarity - a.similarity);
+      const best = ranked[0];
+      const rec = best?.record || null;
+      const titleSim = best?.similarity || 0;
+      const incomplete = Boolean(crError || oaError || providers.some(p => p.outcome?.doiLookupError));
+      const doiMissingInIndex = providers.some(p => p.outcome?.doiNotFound);
+      let doiStatus = requestedDoi ? 'unconfirmed' : 'none';
+      let authorMatch = false;
       let yearMatch = null;
-      if (ref.yearNum && rec.year) {
-        const diff = Math.abs(ref.yearNum - rec.year);
-        if (diff === 0) yearMatch = 'exact';
-        else if (diff === 1) yearMatch = 'near';
-        else yearMatch = 'mismatch';
-      }
+      let status = 'review';
 
-      // DOI check
-      let doiStatus = 'none';
-      if (ref.doi) {
-        if (doiHijacked) {
-          doiStatus = 'hijacked';
-          discrepancies.push(`DOI (${ref.doi}) resolves to a different paper: "${rec.title}".`);
-        } else if (doiNotFound) {
-          doiStatus = 'not_found';
-          discrepancies.push(`Pasted DOI (${ref.doi}) returned 404 Not Found, though the paper was found by title search.`);
-        } else {
-          doiStatus = 'valid';
+      if (rec) {
+        const normAuthors = (rec.authors || []).map(normalizeName);
+        authorMatch = Boolean(ref.normPrimary) && normAuthors.some(a =>
+          a === ref.normPrimary ||
+          a.includes(ref.normPrimary) ||
+          (ref.normPrimary.length >= 4 && levenshtein(a, ref.normPrimary) <= 1)
+        );
+        if (ref.yearNum && rec.year) {
+          const diff = Math.abs(ref.yearNum - rec.year);
+          yearMatch = diff === 0 ? 'exact' : diff === 1 ? 'near' : 'mismatch';
         }
       }
 
-      if (!authorMatch) {
-        discrepancies.push(`Primary author "${ref.primarySurname}" not found in official authors (${rec.authors.slice(0, 3).join(', ') || 'none'}).`);
-      }
-      if (yearMatch === 'mismatch') {
-        discrepancies.push(`Publication year mismatch: reference says ${ref.yearNum}, official record says ${rec.year}.`);
-      }
-      if (titleSim < 0.72 && !doiHijacked) {
-        discrepancies.push(`Title similarity is moderate (${Math.round(titleSim * 100)}%).`);
-      }
+      const plausible = Boolean(best && (titleSim >= 0.50 || (authorMatch && titleSim >= 0.42)));
+      if (requestedDoi && best) {
+        if (best.sameDoi) {
+          doiStatus = titleSim < 0.45 ? 'hijacked' : 'valid';
+          if (doiStatus === 'hijacked') discrepancies.push(`Supplied DOI matches an indexed record, but its title differs: "${rec.title}".`);
+        } else if (best.via === 'doi' || (plausible && rec.doi)) {
+          doiStatus = 'hijacked';
+          discrepancies.push(`Supplied DOI differs from the candidate record${rec.doi ? ' (' + rec.doi + ')' : ''}. Review the DOI manually.`);
+        } else if (doiMissingInIndex) doiStatus = 'not_found';
+      } else if (requestedDoi && doiMissingInIndex) doiStatus = 'not_found';
 
-      // Final Classification
-      let status = 'fake';
-      if (
-        titleSim >= 0.72 &&
-        authorMatch &&
-        (yearMatch === 'exact' || yearMatch === 'near' || yearMatch === null) &&
-        doiStatus !== 'not_found' &&
-        doiStatus !== 'hijacked'
-      ) {
-        status = 'verified';
-      } else if (titleSim >= 0.50 || doiHijacked || (authorMatch && titleSim >= 0.42)) {
-        status = 'mismatch';
+      // A genuine conflict between exact-DOI records should not be hidden.
+      const conflictingDoi = exact.length > 1 && exact.some(c => c.similarity < 0.45);
+      if (conflictingDoi) discrepancies.push('The indexes disagree on the title associated with the supplied DOI. Review manually.');
+
+      if (!best || (!plausible && !best.sameDoi && best.via !== 'doi')) {
+        status = incomplete ? 'error' : 'review';
+        discrepancies.push(incomplete
+          ? 'No confident match; one or more lookups were unavailable. Retry or review manually.'
+          : 'No confident match in the queried indexes. Review manually; this does not establish fabrication.');
       } else {
-        status = 'fake';
+        if (!authorMatch) discrepancies.push(`Primary author "${ref.primarySurname}" not matched in the candidate authors (${(rec.authors || []).slice(0, 3).join(', ') || 'none'}).`);
+        if (yearMatch === 'mismatch') discrepancies.push(`Publication year mismatch: reference says ${ref.yearNum}, indexed record says ${rec.year}.`);
+        if (titleSim < 0.72 && doiStatus !== 'hijacked') discrepancies.push(`Title similarity is ${Math.round(titleSim * 100)}%.`);
+        if (doiStatus === 'not_found' || doiStatus === 'unconfirmed') discrepancies.push('The supplied DOI was not confirmed by a retrieved record; review manually.');
+        const metadataMatches = titleSim >= 0.72 && authorMatch &&
+          (yearMatch === 'exact' || yearMatch === 'near' || yearMatch === null);
+        status = metadataMatches && (!requestedDoi || doiStatus === 'valid') && !conflictingDoi
+          ? 'verified' : 'mismatch';
       }
 
       return {
-        status,
-        titleSimilarity: titleSim,
-        authorMatch,
-        yearMatch,
-        doiStatus,
-        discrepancies,
+        status, titleSimilarity: titleSim, authorMatch, yearMatch, doiStatus,
+        discrepancies, lookupNotes,
         crossref: crOutcome?.record || null,
         openalex: oaOutcome?.record || null,
         bestRecord: rec,
@@ -1812,6 +1783,7 @@
         );
       }
 
+      if ((config.source === 'both' || config.source === 'openalex') && appState.openAlexRateLimited && !oaOutcome && !oaError) oaError = { code: 429 };
       await Promise.all(tasks);
       ref.verification = evaluateVerification(ref, crOutcome, oaOutcome, crError, oaError);
       renderDashboardStats();
@@ -1926,7 +1898,7 @@
 
       const verifiedCount = appState.references.filter(r => r.verification.status === 'verified').length;
       const mismatchCount = appState.references.filter(r => r.verification.status === 'mismatch').length;
-      const fakeCount = appState.references.filter(r => r.verification.status === 'fake').length;
+      const reviewCount = appState.references.filter(r => ['review', 'error'].includes(r.verification.status)).length;
 
       el.statTotalCitations.textContent = totalCitations;
       el.statMatchedRefs.textContent = matchedRefs;
@@ -1934,9 +1906,9 @@
       el.statUncited.textContent = uncitedCount;
       el.statVerified.textContent = verifiedCount;
       el.statMismatch.textContent = mismatchCount;
-      el.statFake.textContent = fakeCount;
+      el.statFake.textContent = reviewCount;
 
-      const totalIssues = fuzzyCount + missingCount + uncitedCount + mismatchCount + fakeCount;
+      const totalIssues = fuzzyCount + missingCount + uncitedCount + mismatchCount + reviewCount;
       el.issuesCountBadge.textContent = totalIssues;
     }
 
@@ -1973,11 +1945,11 @@
     function getStatusBadgeHtml(status) {
       switch (status) {
         case 'verified':
-          return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300">✓ Verified</span>`;
+          return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300">✓ Metadata matched</span>`;
         case 'mismatch':
           return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">⚠ Mismatch</span>`;
-        case 'fake':
-          return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-100 text-rose-800 border border-rose-300">✕ Suspected Fake</span>`;
+        case 'review':
+          return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-100 text-rose-800 border border-rose-300">⚠ No confident match</span>`;
         case 'checking':
           return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">Checking...</span>`;
         case 'error':
@@ -1997,16 +1969,17 @@
       }
 
       const simPct = Math.round((v.titleSimilarity || 0) * 100);
-      const authorLabel = v.authorMatch ? '<span class="text-emerald-700 font-semibold">Match</span>' : '<span class="text-rose-700 font-semibold">Mismatch</span>';
+      const authorLabel = !v.bestRecord || v.status === 'review' || v.status === 'error' ? '<span class="text-slate-400">Not established</span>' : v.authorMatch ? '<span class="text-emerald-700 font-semibold">Match</span>' : '<span class="text-rose-700 font-semibold">Mismatch</span>';
       const yearLabel =
         v.yearMatch === 'exact' ? '<span class="text-emerald-700 font-semibold">Exact</span>' :
         v.yearMatch === 'near' ? '<span class="text-emerald-600 font-semibold">±1 yr</span>' :
         v.yearMatch === 'mismatch' ? '<span class="text-amber-700 font-semibold">Mismatch</span>' :
         '<span class="text-slate-400">N/A</span>';
       const doiLabel =
-        v.doiStatus === 'valid' ? '<span class="text-emerald-700 font-semibold">Valid</span>' :
-        v.doiStatus === 'not_found' ? '<span class="text-rose-700 font-semibold">404 Not Found</span>' :
-        v.doiStatus === 'hijacked' ? '<span class="text-rose-700 font-semibold">Wrong Paper</span>' :
+        v.doiStatus === 'valid' ? '<span class="text-emerald-700 font-semibold">Matched record</span>' :
+        v.doiStatus === 'not_found' ? '<span class="text-rose-700 font-semibold">Not found in queried index</span>' :
+        v.doiStatus === 'hijacked' ? '<span class="text-rose-700 font-semibold">DOI discrepancy</span>' :
+        v.doiStatus === 'unconfirmed' ? '<span class="text-amber-700">Unconfirmed</span>' :
         '<span class="text-slate-400">No DOI</span>';
 
       const discrepanciesHtml = v.discrepancies.length
@@ -2019,7 +1992,7 @@
       const officialHtml = rec
         ? `<div class="mt-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] space-y-1">
             <div class="font-semibold text-slate-700 flex items-center justify-between">
-              <span>Official Record (${escapeHtml(rec.source)})</span>
+              <span>Candidate Record (${escapeHtml(rec.source)})</span>
               <div class="flex items-center gap-2">
                 ${rec.doi ? `<a href="https://doi.org/${encodeURIComponent(rec.doi)}" target="_blank" rel="noopener noreferrer" class="text-indigo-600 hover:underline font-medium">DOI ↗</a>` : ''}
                 ${v.openalex?.openAlexUrl ? `<a href="${escapeHtml(v.openalex.openAlexUrl)}" target="_blank" rel="noopener noreferrer" class="text-indigo-600 hover:underline font-medium">OpenAlex ↗</a>` : ''}
@@ -2037,7 +2010,7 @@
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
             <div class="bg-slate-50 rounded-lg p-2 border border-slate-100">
               <span class="text-slate-400 block">Title Sim</span>
-              <span class="font-bold ${simPct >= 72 ? 'text-emerald-700' : simPct >= 45 ? 'text-amber-700' : 'text-rose-700'}">${simPct}%</span>
+              <span class="font-bold ${simPct >= 72 ? 'text-emerald-700' : simPct >= 45 ? 'text-amber-700' : 'text-rose-700'}">${v.bestRecord ? simPct + '%' : 'N/A'}</span>
             </div>
             <div class="bg-slate-50 rounded-lg p-2 border border-slate-100">
               <span class="text-slate-400 block">Author</span>
@@ -2053,6 +2026,7 @@
             </div>
           </div>
           ${discrepanciesHtml}
+          ${v.lookupNotes?.length ? `<ul class="text-[11px] text-slate-600 list-disc list-inside">${v.lookupNotes.map(n => `<li>${escapeHtml(n)}</li>`).join('')}</ul>` : ''}
           ${officialHtml}
         </div>
       `;
@@ -2066,12 +2040,12 @@
         refs = refs.filter(r => r.exactCount + r.fuzzyCount > 0);
       } else if (appState.currentFilter === 'uncited') {
         refs = refs.filter(r => r.exactCount + r.fuzzyCount === 0);
-      } else if (['verified', 'mismatch', 'fake', 'unverified'].includes(appState.currentFilter)) {
-        refs = refs.filter(r => r.verification.status === appState.currentFilter);
+      } else if (['verified', 'mismatch', 'review', 'unverified'].includes(appState.currentFilter)) {
+        refs = refs.filter(r => appState.currentFilter === 'review' ? ['review','error'].includes(r.verification.status) : r.verification.status === appState.currentFilter);
       }
 
       // Apply Sort
-      const statusOrder = { fake: 0, mismatch: 1, error: 2, unverified: 3, checking: 4, verified: 5 };
+      const statusOrder = { review: 0, mismatch: 1, error: 2, unverified: 3, checking: 4, verified: 5 };
       if (appState.currentSort === 'most') {
         refs.sort((a, b) => (b.exactCount + b.fuzzyCount) - (a.exactCount + a.fuzzyCount));
       } else if (appState.currentSort === 'least') {
@@ -2148,55 +2122,55 @@
     }
 
     function renderIssuesPane() {
-      const fakes = appState.references.filter(r => r.verification.status === 'fake');
+      const reviewRefs = appState.references.filter(r => ['review','error'].includes(r.verification.status));
       const mismatches = appState.references.filter(r => r.verification.status === 'mismatch');
       const missingCites = appState.citations.filter(c => c.status === 'missing');
       const fuzzyCites = appState.citations.filter(c => c.status === 'fuzzy');
       const uncitedRefs = appState.references.filter(r => r.exactCount === 0 && r.fuzzyCount === 0);
 
-      const totalIssues = fakes.length + mismatches.length + missingCites.length + fuzzyCites.length + uncitedRefs.length;
+      const totalIssues = reviewRefs.length + mismatches.length + missingCites.length + fuzzyCites.length + uncitedRefs.length;
 
       if (totalIssues === 0) {
         el.issuesContent.innerHTML = `
           <div class="text-center py-12 bg-emerald-50/60 rounded-2xl border border-emerald-200">
             <h4 class="text-sm font-bold text-emerald-900">No Issues Detected</h4>
-            <p class="text-xs text-emerald-700 mt-1">All in-text citations are matched and no authenticity issues have been flagged.</p>
+            <p class="text-xs text-emerald-700 mt-1">No citation or metadata issues flagged so far. Unchecked references are not confirmed.</p>
           </div>
         `;
         return;
       }
 
       el.issuesContent.innerHTML = `
-        <!-- 1. Suspected Fake / Unverifiable -->
+        <!-- 1. Manual review or lookup unavailable -->
         <div>
           <h4 class="text-sm font-bold text-rose-800 flex items-center gap-2 mb-2.5">
             <span class="w-2.5 h-2.5 rounded-full bg-rose-600"></span>
-            1. Suspected Fake / Unverifiable References (${fakes.length})
+            1. References Needing Manual Review (${reviewRefs.length})
           </h4>
-          ${fakes.length === 0 ? '<p class="text-xs text-slate-400 italic">None flagged.</p>' : `
+          ${reviewRefs.length === 0 ? '<p class="text-xs text-slate-400 italic">None flagged.</p>' : `
             <div class="space-y-2">
-              ${fakes.map(r => `
+              ${reviewRefs.map(r => `
                 <div class="p-3 rounded-xl bg-rose-50/80 border border-rose-200 text-xs space-y-1">
                   <div class="font-semibold text-rose-900">[#${r.originalIndex + 1}] ${escapeHtml(r.raw)}</div>
-                  <div class="text-rose-700">${escapeHtml(r.verification.discrepancies.join(' '))}</div>
+                  <div class="text-rose-700">${escapeHtml([ ...r.verification.discrepancies, ...(r.verification.lookupNotes || []) ].join(' '))}</div>
                 </div>
               `).join('')}
             </div>
           `}
         </div>
 
-        <!-- 2. Metadata Mismatches & Broken/Hijacked DOIs -->
+        <!-- 2. Metadata Mismatches & DOI discrepancies -->
         <div>
           <h4 class="text-sm font-bold text-amber-800 flex items-center gap-2 mb-2.5">
             <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
-            2. Metadata Mismatches &amp; Broken/Hijacked DOIs (${mismatches.length})
+            2. Metadata Mismatches &amp; DOI discrepancies (${mismatches.length})
           </h4>
           ${mismatches.length === 0 ? '<p class="text-xs text-slate-400 italic">None flagged.</p>' : `
             <div class="space-y-2">
               ${mismatches.map(r => `
                 <div class="p-3 rounded-xl bg-amber-50/80 border border-amber-200 text-xs space-y-1">
                   <div class="font-semibold text-amber-950">[#${r.originalIndex + 1}] ${escapeHtml(r.raw)}</div>
-                  <div class="text-amber-800">${escapeHtml(r.verification.discrepancies.join(' '))}</div>
+                  <div class="text-amber-800">${escapeHtml([ ...r.verification.discrepancies, ...(r.verification.lookupNotes || []) ].join(' '))}</div>
                 </div>
               `).join('')}
             </div>
@@ -2393,16 +2367,20 @@
       URL.revokeObjectURL(url);
     }
 
+    function verificationLabel(status) {
+      return ({ verified: 'Metadata matched', mismatch: 'Mismatch — review manually', review: 'No confident match — review manually', error: 'Lookup unavailable — retry or review', checking: 'Checking', unverified: 'Unverified' })[status] || 'Unverified';
+    }
+
     el.exportCsvBtn.addEventListener('click', () => {
-      const rows = [['Type', 'Ref/Citation', 'Uses', 'Authenticity Verdict', 'Matched DOI', 'Discrepancy Notes']];
+      const rows = [['Type', 'Ref/Citation', 'Uses', 'Authenticity Verdict', 'Candidate DOI', 'Discrepancy Notes']];
       appState.references.forEach(r => {
         rows.push([
           'Reference',
           r.raw,
           r.exactCount + r.fuzzyCount,
-          r.verification.status.toUpperCase(),
-          r.verification.bestRecord?.doi || r.doi || '',
-          r.verification.discrepancies.join(' | '),
+          verificationLabel(r.verification.status),
+          r.verification.bestRecord?.doi || '',
+          [...r.verification.discrepancies, ...(r.verification.lookupNotes || [])].join(' | '),
         ]);
       });
       appState.citations.filter(c => c.status !== 'exact').forEach(c => {
@@ -2427,17 +2405,17 @@
       txt += `============================================================\n`;
       txt += `Total In-Text Citations: ${appState.citations.length}\n`;
       txt += `Total References Listed: ${appState.references.length}\n`;
-      txt += `Verified Authentic:      ${appState.references.filter(r => r.verification.status === 'verified').length}\n`;
+      txt += `Metadata Matched:      ${appState.references.filter(r => r.verification.status === 'verified').length}\n`;
       txt += `Partial / Mismatch:      ${appState.references.filter(r => r.verification.status === 'mismatch').length}\n`;
-      txt += `Suspected Fake:          ${appState.references.filter(r => r.verification.status === 'fake').length}\n\n`;
+      txt += `Needs Review:          ${appState.references.filter(r => ['review', 'error'].includes(r.verification.status)).length}\n\n`;
 
       txt += `REFERENCE-BY-REFERENCE BREAKDOWN\n`;
       txt += `------------------------------------------------------------\n`;
       appState.references.forEach(r => {
-        txt += `[#${r.originalIndex + 1}] Uses: ${r.exactCount + r.fuzzyCount} | Verdict: ${r.verification.status.toUpperCase()}\n`;
+        txt += `[#${r.originalIndex + 1}] Uses: ${r.exactCount + r.fuzzyCount} | Verdict: ${verificationLabel(r.verification.status)}\n`;
         txt += `  Text: ${r.raw}\n`;
-        if (r.verification.bestRecord?.doi) txt += `  Official DOI: https://doi.org/${r.verification.bestRecord.doi}\n`;
-        if (r.verification.discrepancies.length) txt += `  Notes: ${r.verification.discrepancies.join(' ; ')}\n`;
+        if (r.verification.bestRecord?.doi) txt += `  Candidate DOI: https://doi.org/${r.verification.bestRecord.doi}\n`;
+        if (r.verification.discrepancies.length || r.verification.lookupNotes?.length) txt += `  Notes: ${[...r.verification.discrepancies, ...(r.verification.lookupNotes || [])].join(' ; ')}\n`;
         txt += `\n`;
       });
 
@@ -2547,7 +2525,7 @@
       el.tabLinkedBtn.className = 'px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 transition';
     });
 
-    // Load Realistic Sample Data (4 Real, 1 Mismatch, 1 Fake, 1 Uncited Real)
+    // Load Realistic Sample Data (4 Real, 1 Mismatch, 1 intentionally fictional sample, 1 Uncited Real)
     function loadSampleData() {
       el.manuscriptInput.value = `Soil organic carbon sequestration is widely recognized as a viable strategy for mitigating global climate change while enhancing food security (Lal, 2004). Over the past decade, conceptual models of soil organic matter persistence have shifted away from intrinsic chemical recalcitrance toward ecosystem-level controls (Lal, 2004; Schmidt et al., 2011).
 
@@ -2565,7 +2543,7 @@ Six, J., Conant, R. T., Paul, E. A., & Paustian, K. (2002). Stabilization mechan
 
       updateInputCounts();
       el.inputSection.classList.remove('hidden');
-      showToast('Sample data loaded (4 real, 1 year mismatch, 1 fake, 1 uncited).', 'info');
+      showToast('Sample data loaded (4 real, 1 year mismatch, 1 fictional demo entry, 1 uncited).', 'info');
     }
 
     el.headerLoadSampleBtn.addEventListener('click', loadSampleData);
